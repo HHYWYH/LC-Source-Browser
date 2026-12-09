@@ -82,6 +82,17 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 filterBar
+                if state.isRefreshing && !state.entries.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("正在更新源…")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+                }
                 if state.installedAppsFromCache {
                     Text("已安装列表包含上次在主 LiveContainer 同步的缓存，在主 LiveContainer 打开一次可刷新")
                         .font(.caption)
@@ -167,7 +178,7 @@ struct ContentView: View {
                         Image(systemName: "plus.circle")
                     }
                     Button {
-                        Task { await state.load() }
+                        Task { await state.load(forceNetwork: true) }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -416,7 +427,7 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .refreshable { await state.load() }
+            .refreshable { await state.load(forceNetwork: true) }
             .overlay(alignment: .bottom) {
                 if !state.errors.isEmpty {
                     Text("\(state.errors.count) 个源读取失败，下拉可重试")
@@ -458,7 +469,7 @@ struct ContentView: View {
             HStack {
                 Button("选择文件夹") { showingFolderImporter = true }
                 Button("添加源 URL") { showingAddSource = true }
-                Button("重试") { Task { await state.load() } }
+                Button("重试") { Task { await state.load(forceNetwork: true) } }
             }
             .buttonStyle(.bordered)
         }
