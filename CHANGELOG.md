@@ -1,5 +1,9 @@
 # 更新日志
 
+## v1.6
+
+- 列表页右上角菜单新增「支持作者 · GitHub 点 Star」入口，方便访问 GitHub 仓库支持项目。
+
 ## v1.5
 
 - 源列表跨实例同步缓存：源列表缓存到 App Group，在 LiveContainer2 里启动也能看到已添加源（需先在主 LiveContainer 打开一次同步）。
