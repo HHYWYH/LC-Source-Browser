@@ -65,7 +65,7 @@ Bundle ID 为 `com.jhon.lcsourcesplugin`，显示名「源浏览器」。
 
 ## 更新提醒机制与限制
 
-- 检查时机：App 启动、回到前台（距上次加载超过 60 秒）、下拉刷新、手动点刷新时都会重新拉源并比对。
+- 检查时机：App 启动、下拉刷新、手动点刷新时重新拉源并比对；回到前台时立即重扫已安装列表并重新匹配（源的重新拉取仍有 60 秒节流）。在程序内点击安装/更新（包括「下载 IPA 并分享安装」）后，还会在约 60 秒内多次重扫已安装状态，安装完成即自动从可更新列表移除，无需手动刷新。
 - 本地通知：新发现可更新时通过 `UNUserNotificationCenter` 发通知；已提醒过的 `bundleId + 新版本 + 构建号` 记录在 UserDefaults 中，不会重复提醒。
 - 后台检查：已注册 `BGAppRefreshTask`（标识符 `com.jhon.lcsourcesplugin.refresh`，Info.plist 已声明 `BGTaskSchedulerPermittedIdentifiers` 与 `fetch`/`processing` 后台模式），约每 4 小时尝试一次。**但 guest App 在 LiveContainer 里的后台刷新受系统与宿主限制，触发时机不可靠，前台打开检查才是最可靠的提醒方式。**
 
