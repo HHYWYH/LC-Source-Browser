@@ -301,3 +301,109 @@ final class PendingInstallTests: XCTestCase {
         XCTAssertTrue(pending.isSatisfied(by: installed(version: nil)))
     }
 }
+
+final class SortingFavoritesIgnoreTests: XCTestCase {
+    private func makeEntry(name: String, version: String, date: String?,
+                           size: Int64?, installedVersion: String?,
+                           favorite: Bool = false) throws -> AppEntry {
+        let dateField = date.map { ", \"releaseDate\": \"\($0)\"" } ?? ""
+        let sizeField = size.map { ", \"size\": \($0)" } ?? ""
+        let json = """
+        {"apps": [{"name": "\(name)", "bundleIdentifier": "com.example.\(name.lowercased())",
+          "versions": [{"version": "\(version)"\(dateField)\(sizeField),
+                        "downloadURL": "https://example.com/a.ipa"}]}]}
+        """
+        let source = try JSONDecoder().decode(AltStoreSource.self, from: Data(json.utf8))
+        let installed = installedVersion.map {
+            InstalledApp(bundleIdentifier: "com.example.\(name.lowercased())",
+                         name: name, version: $0, buildVersion: nil,
+                         bundlePath: "/tmp/A.app")
+        }
+        var entry = AppEntry(app: source.apps[0], sourceName: "S",
+                             sourceURL: URL(string: "https://example.com/s.json")!,
+                             installed: installed)
+        entry.isFavorite = favorite
+        return entry
+    }
+
+    func testRecentlyUpdatedPinsUpdatableAndFavoritesFirst() throws {
+        let plain = try makeEntry(name: "Plain", version: "1.0",
+                                  date: "2026-12-09", size: nil,
+                                  installedVersion: nil)
+        let update = try makeEntry(name: "Update", version: "2.0",
+                                   date: "2026-01-01", size: nil,
+                                   installedVersion: "1.0")
+        let favUpdate = try makeEntry(name: "Fav", version: "2.0",
+                                      date: "2025-01-01", size: nil,
+                                      installedVersion: "1.0", favorite: true)
+        let sorted = EntrySorting.sorted([plain, update, favUpdate],
+                                         order: .recentlyUpdated)
+        XCTAssertEqual(sorted.map(\.app.name), ["Fav", "Update", "Plain"])
+    }
+
+    func testNameAndSizeSorting() throws {
+        let b = try makeEntry(name: "B", version: "1.0", date: nil,
+                              size: 100, installedVersion: nil)
+        let a = try makeEntry(name: "A", version: "1.0", date: nil,
+                              size: 300, installedVersion: nil)
+        let c = try makeEntry(name: "C", version: "1.0", date: nil,
+                              size: nil, installedVersion: nil)
+        XCTAssertEqual(EntrySorting.sorted([b, a, c], order: .name).map(\.app.name),
+                       ["A", "B", "C"])
+        XCTAssertEqual(EntrySorting.sorted([b, a, c], order: .size).map(\.app.name),
+                       ["A", "B", "C"])
+    }
+
+    func testFavoriteToggleNormalized() {
+        var favorites: Set<String> = []
+        favorites = FavoriteApps.toggled(favorites, bundleIdentifier: " Com.Example.A ")
+        XCTAssertTrue(FavoriteApps.contains(favorites, bundleIdentifier: "com.example.a"))
+        favorites = FavoriteApps.toggled(favorites, bundleIdentifier: "COM.EXAMPLE.A")
+        XCTAssertTrue(favorites.isEmpty)
+    }
+
+    func testIgnoredVersionExactOnly() throws {
+        var entry = try makeEntry(name: "A", version: "2.0", date: nil,
+                                  size: nil, installedVersion: "1.0")
+        let ignored: Set<String> = [IgnoredVersions.key(
+            bundleIdentifier: "COM.EXAMPLE.A", version: "2.0", buildVersion: nil)]
+        XCTAssertTrue(IgnoredVersions.isIgnored(
+            ignored, bundleIdentifier: "com.example.a",
+            version: "2.0", buildVersion: nil))
+        XCTAssertFalse(IgnoredVersions.isIgnored(
+            ignored, bundleIdentifier: "com.example.a",
+            version: "2.1", buildVersion: nil))
+        entry.updateIgnored = true
+        XCTAssertNil(entry.updateInfo)
+        XCTAssertNotNil(entry.rawUpdateInfo)
+    }
+
+    func testNewReleaseWithinSevenDays() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let formatter = ISO8601DateFormatter()
+        let recent = try makeEntry(
+            name: "Recent", version: "1.0",
+            date: formatter.string(from: now.addingTimeInterval(-3 * 86_400)),
+            size: nil, installedVersion: nil)
+        let old = try makeEntry(
+            name: "Old", version: "1.0",
+            date: formatter.string(from: now.addingTimeInterval(-8 * 86_400)),
+            size: nil, installedVersion: nil)
+        XCTAssertTrue(recent.isNewRelease(now: now))
+        XCTAssertFalse(old.isNewRelease(now: now))
+    }
+
+    func testPendingInstallExactMatchForOlderVersion() {
+        let pending = PendingInstall(bundleIdentifier: "com.example.a",
+                                     expectedVersion: "1.0",
+                                     exactVersionMatch: true)
+        let newer = InstalledApp(bundleIdentifier: "com.example.a", name: "A",
+                                 version: "2.0", buildVersion: nil,
+                                 bundlePath: "/tmp/A.app")
+        let exact = InstalledApp(bundleIdentifier: "com.example.a", name: "A",
+                                 version: "1.0", buildVersion: nil,
+                                 bundlePath: "/tmp/A.app")
+        XCTAssertFalse(pending.isSatisfied(by: newer))
+        XCTAssertTrue(pending.isSatisfied(by: exact))
+    }
+}
