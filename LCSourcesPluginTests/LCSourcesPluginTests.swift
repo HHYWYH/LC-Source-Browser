@@ -156,3 +156,24 @@ final class UpdateDetectionTests: XCTestCase {
         XCTAssertNil(try entry(installedVersion: nil, sourceVersion: "9.9").updateInfo)
     }
 }
+
+final class SourceCacheTests: XCTestCase {
+    func testCacheEncodeDecodeRoundTrip() throws {
+        let urls = [
+            URL(string: "https://example.com/source.json")!,
+            URL(string: "http://example.com/other.json?x=1")!,
+            URL(fileURLWithPath: "/var/mobile/Documents/local-source.json"),
+        ]
+        let data = try XCTUnwrap(LiveContainerDiscovery.encodeCachedSourceURLs(urls))
+        XCTAssertEqual(LiveContainerDiscovery.decodeCachedSourceURLs(data), urls)
+    }
+
+    func testCacheDecodeFiltersInvalidAndGarbage() {
+        let json = #"["https://example.com/a.json", "ftp://example.com/b.json", "", "/tmp/c.json"]"#
+        let urls = LiveContainerDiscovery.decodeCachedSourceURLs(Data(json.utf8))
+        XCTAssertEqual(urls.map(\.absoluteString),
+                       ["https://example.com/a.json", "file:///tmp/c.json"])
+        XCTAssertTrue(LiveContainerDiscovery.decodeCachedSourceURLs(Data("nope".utf8)).isEmpty)
+        XCTAssertTrue(LiveContainerDiscovery.decodeCachedSourceURLs(Data()).isEmpty)
+    }
+}
