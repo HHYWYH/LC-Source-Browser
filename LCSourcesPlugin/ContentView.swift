@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var state: AppState
-    @Environment(\.openURL) private var openURL
+    @AppStorage(InstallLauncher.preferenceKey) private var installScheme = "auto"
+    @State private var installFailureEntry: AppEntry?
     @State private var searchText = ""
     @State private var selectedSource: String? // nil = all sources
     @State private var selectedCategory: String? // nil = all categories
@@ -95,6 +97,17 @@ struct ContentView: View {
                                 }
                             }
                         }
+                        Divider()
+                        Menu {
+                            Picker("安装调起方式", selection: $installScheme) {
+                                Text("自动（推荐）").tag("auto")
+                                Text("LiveContainer2").tag("livecontainer2")
+                                Text("LiveContainer3").tag("livecontainer3")
+                                Text("LiveContainer（本实例）").tag("livecontainer")
+                            }
+                        } label: {
+                            Label("安装调起方式", systemImage: "arrow.up.forward.app")
+                        }
                     } label: {
                         Image(systemName: "plus.circle")
                     }
@@ -133,6 +146,20 @@ struct ContentView: View {
                 Button("好", role: .cancel) { folderError = nil }
             } message: {
                 Text(folderError ?? "")
+            }
+            .alert("无法调起安装", isPresented: Binding(
+                get: { installFailureEntry != nil },
+                set: { if !$0 { installFailureEntry = nil } }
+            )) {
+                Button("复制下载链接") {
+                    if let url = installFailureEntry?.downloadURL {
+                        UIPasteboard.general.string = url.absoluteString
+                    }
+                    installFailureEntry = nil
+                }
+                Button("好", role: .cancel) { installFailureEntry = nil }
+            } message: {
+                Text("没有 LiveContainer 实例响应安装请求。本 App 运行在 LiveContainer 内，安装需要调起另一个实例（默认 LiveContainer2），请确认已启用多任务/第二个 LiveContainer，或在右上角菜单里调整「安装调起方式」。也可以复制下载链接后手动在 LiveContainer 中安装。")
             }
         }
     }
@@ -250,8 +277,10 @@ struct ContentView: View {
     private func install(_ entry: AppEntry) {
         if entry.isInstalled && entry.updateInfo == nil {
             selectedEntry = entry
-        } else if let link = entry.installDeepLink {
-            openURL(link)
+        } else if let downloadURL = entry.downloadURL {
+            InstallLauncher.launch(downloadURL: downloadURL) {
+                installFailureEntry = entry
+            }
         } else {
             selectedEntry = entry
         }
