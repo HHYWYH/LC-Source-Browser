@@ -26,6 +26,12 @@ final class AppState: ObservableObject {
     @Published private(set) var hasManualFolder = LiveContainerDiscovery.hasFolderBookmark
     @Published private(set) var lastLoadedAt: Date?
 
+    /// Install/update most recently launched from this app, if any.
+    /// While set, the installed list is re-scanned periodically so the
+    /// update list refreshes itself once LiveContainer finishes.
+    private(set) var pendingInstall: PendingInstall?
+    private var pendingPollTask: Task<Void, Never>?
+
     private init() {}
 
     var updates: [AppEntry] { entries.filter { $0.updateInfo != nil } }
@@ -38,15 +44,7 @@ final class AppState: ObservableObject {
         defer { isLoading = false }
 
         let discovery = LiveContainerDiscovery.discover()
-        homePath = discovery.homePath
-        sourceURLsFromCache = discovery.sourceURLsFromCache
-        installedAppsFromCache = discovery.installedAppsFromCache
-        scannedInstalledCount = discovery.scannedInstalledCount
-        cachedInstalledCount = discovery.cachedInstalledCount
-        appGroupPath = discovery.appGroupPath
-        scanLocations = discovery.scanLocations
-        installedApps = discovery.installedApps
-        hasManualFolder = LiveContainerDiscovery.hasFolderBookmark
+        applyDiscovery(discovery, includeSourceCacheFlag: true)
 
         // LiveContainer's sources + manually added ones, de-duplicated.
         var seen = Set<String>()
@@ -116,12 +114,112 @@ final class AppState: ObservableObject {
             })
     }
 
-    /// Foreground check: avoid refetching on every scene activation.
+    /// Foreground check: avoid refetching sources on every scene
+    /// activation (network only; the installed scan is never throttled).
     func loadIfStale() async {
         if let lastLoadedAt, Date().timeIntervalSince(lastLoadedAt) < 60, !entries.isEmpty {
             return
         }
         await load()
+    }
+
+    // MARK: Installed-only refresh / pending install
+
+    private func applyDiscovery(_ discovery: LiveContainerDiscovery.Result,
+                                includeSourceCacheFlag: Bool) {
+        homePath = discovery.homePath
+        if includeSourceCacheFlag {
+            sourceURLsFromCache = discovery.sourceURLsFromCache
+        }
+        installedAppsFromCache = discovery.installedAppsFromCache
+        scannedInstalledCount = discovery.scannedInstalledCount
+        cachedInstalledCount = discovery.cachedInstalledCount
+        appGroupPath = discovery.appGroupPath
+        scanLocations = discovery.scanLocations
+        installedApps = discovery.installedApps
+        hasManualFolder = LiveContainerDiscovery.hasFolderBookmark
+    }
+
+    /// Re-match existing entries against the current installed list,
+    /// preserving entry order and ids.
+    private func rematchEntries() {
+        let installedByID = InstalledAppMatching.index(installedApps)
+        entries = entries.map { entry in
+            var entry = entry
+            entry.installed = InstalledAppMatching.match(
+                sourceBundleIdentifier: entry.app.bundleIdentifier,
+                in: installedByID)
+            return entry
+        }
+    }
+
+    /// Cheap local re-scan of installed apps only: no source refetch.
+    /// Updates installed state/diagnostics and re-matches entries, so an
+    /// app LiveContainer just installed/updated drops out of the update
+    /// list (and into 已安装） without a manual refresh.
+    func refreshInstalledOnly() {
+        applyDiscovery(LiveContainerDiscovery.discover(),
+                       includeSourceCacheFlag: false)
+        rematchEntries()
+        clearPendingInstallIfSatisfied()
+    }
+
+    /// Record an install/update launched from this app and start polling
+    /// the installed scan. Polling also covers multitask mode, where this
+    /// scene stays active while LiveContainer installs beside it.
+    func noteInstallLaunched(bundleIdentifier: String,
+                             expectedVersion: String?,
+                             expectedBuildVersion: String? = nil) {
+        pendingInstall = PendingInstall(
+            bundleIdentifier: bundleIdentifier,
+            expectedVersion: expectedVersion,
+            expectedBuildVersion: expectedBuildVersion)
+        startPendingPolling(delays: [3, 3, 4, 5, 5, 10, 15, 15])
+    }
+
+    /// Scene became active: always re-scan installed apps (returning from
+    /// LiveContainer after an install must not wait out the 60s source
+    /// throttle), keep polling briefly if an install is pending, then do
+    /// the throttled source refetch.
+    func handleSceneBecameActive() async {
+        refreshInstalledOnly()
+        if pendingInstall != nil {
+            startPendingPolling(delays: [2, 3, 5, 10])
+        }
+        await loadIfStale()
+    }
+
+    private func startPendingPolling(delays: [UInt64]) {
+        pendingPollTask?.cancel()
+        pendingPollTask = Task { @MainActor [weak self] in
+            for delay in delays {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                guard !Task.isCancelled, let self,
+                      self.pendingInstall != nil else { return }
+                self.refreshInstalledOnly()
+                if self.pendingInstall == nil { return }
+            }
+            // ~60s without completion: stop polling. Returning to the
+            // foreground still re-scans installed apps unconditionally.
+            self?.pendingInstall = nil
+            self?.pendingPollTask = nil
+        }
+    }
+
+    private func clearPendingInstallIfSatisfied() {
+        guard let pendingInstall else { return }
+        let installed = InstalledAppMatching.match(
+            sourceBundleIdentifier: pendingInstall.bundleIdentifier,
+            in: InstalledAppMatching.index(installedApps))
+        let entrySettled = entries.contains {
+            BundleID.normalized($0.app.bundleIdentifier) == pendingInstall.bundleIdentifier
+                && $0.isInstalled && $0.updateInfo == nil
+        }
+        if pendingInstall.isSatisfied(by: installed) || entrySettled {
+            self.pendingInstall = nil
+            pendingPollTask?.cancel()
+            pendingPollTask = nil
+        }
     }
 
     // MARK: Manual sources / folder
