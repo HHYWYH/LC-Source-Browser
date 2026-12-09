@@ -54,7 +54,7 @@ struct LCSourcesPluginApp: App {
                 .onChange(of: scenePhase) { phase in
                     switch phase {
                     case .active:
-                        Task { await state.loadIfStale() }
+                        Task { await state.handleSceneBecameActive() }
                     case .background:
                         AppState.scheduleBackgroundRefresh()
                     default:
