@@ -148,6 +148,13 @@ struct ContentView: View {
                         } label: {
                             Label("安装使用说明", systemImage: "arrow.up.forward.app")
                         }
+                        Button {
+                            Task { await state.checkSelfUpdate(manual: true) }
+                        } label: {
+                            Label(state.isCheckingSelfUpdate ? "正在检查更新…" : "检查更新",
+                                  systemImage: "arrow.down.circle")
+                        }
+                        .disabled(state.isCheckingSelfUpdate)
                         Divider()
                         Button {
                             if let url = URL(string: "https://github.com/HHYWYH/LC-Source-Browser") {
@@ -203,6 +210,25 @@ struct ContentView: View {
             } message: {
                 Text(InstallLauncher.guidanceText)
             }
+            .alert(selfUpdateAlertTitle, isPresented: Binding(
+                get: { state.selfUpdateAlert != nil },
+                set: { if !$0 { state.selfUpdateAlert = nil } }
+            )) {
+                if case .updateAvailable(let info) = state.selfUpdateAlert {
+                    Button("前往下载") {
+                        openURL(info.preferredDownloadURL)
+                        state.selfUpdateAlert = nil
+                    }
+                    Button("忽略此版本") {
+                        state.ignoreSelfUpdate(version: info.version)
+                    }
+                    Button("稍后", role: .cancel) { state.selfUpdateAlert = nil }
+                } else {
+                    Button("好", role: .cancel) { state.selfUpdateAlert = nil }
+                }
+            } message: {
+                Text(selfUpdateAlertMessage)
+            }
             .alert("无法调起安装", isPresented: Binding(
                 get: { installFailureEntry != nil },
                 set: { if !$0 { installFailureEntry = nil } }
@@ -217,6 +243,32 @@ struct ContentView: View {
             } message: {
                 Text("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。")
             }
+        }
+    }
+
+    private var selfUpdateAlertTitle: String {
+        switch state.selfUpdateAlert {
+        case .updateAvailable(let info): return "发现新版本 v\(info.version)"
+        case .upToDate: return "已是最新版本"
+        case .failed: return "检查更新失败"
+        case nil: return ""
+        }
+    }
+
+    private var selfUpdateAlertMessage: String {
+        switch state.selfUpdateAlert {
+        case .updateAvailable(let info):
+            var text = "源浏览器有新版本 v\(info.version) 可用。"
+            if let notes = info.notesExcerpt, !notes.isEmpty {
+                text += "\n\n" + notes
+            }
+            return text
+        case .upToDate(let current, _):
+            return "当前版本 v\(current) 已是最新版本。"
+        case .failed(let message):
+            return message
+        case nil:
+            return ""
         }
     }
 
