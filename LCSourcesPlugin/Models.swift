@@ -362,6 +362,38 @@ struct AppEntry: Identifiable, Sendable {
     }
 }
 
+/// An install/update launched from this app, tracked so the installed
+/// list can auto-refresh once LiveContainer finishes (pure, unit-tested).
+struct PendingInstall: Sendable, Equatable {
+    /// Normalized (trimmed, lowercased) source bundle identifier.
+    var bundleIdentifier: String
+    var expectedVersion: String?
+    var expectedBuildVersion: String?
+    var launchedAt: Date
+
+    init(bundleIdentifier: String, expectedVersion: String?,
+         expectedBuildVersion: String? = nil, launchedAt: Date = Date()) {
+        self.bundleIdentifier = BundleID.normalized(bundleIdentifier)
+        self.expectedVersion = expectedVersion
+        self.expectedBuildVersion = expectedBuildVersion
+        self.launchedAt = launchedAt
+    }
+
+    /// True once a matching install exists at (or beyond) the expected
+    /// version/build. With no expected version, any matching install counts.
+    func isSatisfied(by installed: InstalledApp?) -> Bool {
+        guard let installed else { return false }
+        guard let expectedVersion else { return true }
+        guard let installedVersion = installed.version else { return false }
+        let order = VersionComparator.compare(installedVersion, expectedVersion)
+        if order == .orderedDescending { return true }
+        guard order == .orderedSame else { return false }
+        guard let expectedBuildVersion else { return true }
+        return VersionComparator.compareBuild(installed.buildVersion,
+                                              expectedBuildVersion) != .orderedAscending
+    }
+}
+
 struct UpdateInfo: Sendable, Hashable {
     var installedVersion: String
     var latestVersion: String
