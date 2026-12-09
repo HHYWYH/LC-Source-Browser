@@ -1,5 +1,13 @@
 # 更新日志
 
+## v1.9
+
+- 修复共享 App 识别不到：通过 LiveContainer 自身接口解析真实 App Group 路径，扫描其中的 `LiveContainer/Applications`（此前写死的 group id 被 LC 重定向到空目录）。
+- 已安装列表跨实例同步缓存：在主 LiveContainer 打开一次后，副实例也能识别主实例的私有已安装 App（缓存每次在主实例扫描时覆盖刷新）。
+- Bundle ID 匹配更宽容：原始 ID、CFBundleIdentifier、文件夹名等别名均可匹配，大小写与首尾空格不敏感。
+- 分类筛选行最前新增「已安装」chip（带数量），可只看已安装的 App。
+- 新增「已安装识别诊断」：菜单里可查看 App Group 路径、各目录扫描计数与已识别列表，方便反馈漏识别。
+
 ## v1.8
 
 - 回退 v1.7「退出并返回 LiveContainer」入口：实测重启后不会执行安装，无实际作用。安装请用多任务模式或「下载 IPA 并分享安装」。
