@@ -25,6 +25,9 @@ struct AppVersion: Decodable, Sendable, Hashable {
     var downloadURLString: String?
     var size: Int64?
     var minOSVersion: String?
+    /// Parsed once at decode/init; date parsing is far too expensive to
+    /// repeat on every list render / sort comparison.
+    var date: Date?
 
     enum CodingKeys: String, CodingKey {
         case version, buildVersion, date, versionDate, releaseDate, localizedDescription
@@ -41,6 +44,7 @@ struct AppVersion: Decodable, Sendable, Hashable {
         self.downloadURLString = downloadURLString
         self.size = size
         self.minOSVersion = minOSVersion
+        self.date = DateParsing.parse(dateString)
     }
 
     init(from decoder: Decoder) throws {
@@ -54,9 +58,8 @@ struct AppVersion: Decodable, Sendable, Hashable {
         downloadURLString = Flexible.decodeString(c, .downloadURL)
         size = Flexible.decodeInt64(c, .size)
         minOSVersion = Flexible.decodeString(c, .minOSVersion)
+        date = DateParsing.parse(dateString)
     }
-
-    var date: Date? { DateParsing.parse(dateString) }
 }
 
 struct SourceApp: Decodable, Sendable {
@@ -69,6 +72,10 @@ struct SourceApp: Decodable, Sendable {
     var category: String?
     var screenshotURLStrings: [String]
     var versions: [AppVersion]
+    /// Precomputed at decode: `versions.max` with version comparisons
+    /// must not run per render/sort comparison.
+    var latestVersion: AppVersion?
+    var versionsDescending: [AppVersion]
 
     enum CodingKeys: String, CodingKey {
         case name, bundleIdentifier, developerName, subtitle, localizedDescription
@@ -103,6 +110,12 @@ struct SourceApp: Decodable, Sendable {
             )]
         }
         versions = decodedVersions
+        latestVersion = decodedVersions.max {
+            VersionComparator.compareVersions($0, $1) == .orderedAscending
+        }
+        versionsDescending = decodedVersions.sorted {
+            VersionComparator.compareVersions($0, $1) == .orderedDescending
+        }
     }
 
     /// Screenshots may be ["https://…"], [{"imageURL": "https://…"}, …],
@@ -149,11 +162,6 @@ struct SourceApp: Decodable, Sendable {
             return mixed.compactMap(\.value)
         }
         return []
-    }
-
-    /// Highest version in the source (version first, then buildVersion).
-    var latestVersion: AppVersion? {
-        versions.max { VersionComparator.compareVersions($0, $1) == .orderedAscending }
     }
 }
 
@@ -255,16 +263,42 @@ enum InstalledAppMatching {
 
 // MARK: - Flattened list entry (one app from one source)
 
-struct AppEntry: Identifiable, Sendable {
+struct AppEntry: Identifiable, Sendable, Equatable {
     var id: String
     var app: SourceApp
     var sourceName: String
     var sourceURL: URL
-    var installed: InstalledApp?
+    var installed: InstalledApp? {
+        didSet { rawUpdateInfo = Self.makeRawUpdateInfo(installed: installed,
+                                                        latest: latestVersion) }
+    }
     /// Set by AppState from persisted user preferences.
     var isFavorite = false
     /// True when the user ignored the currently offered update version.
     var updateIgnored = false
+
+    // Derived fields, computed once in init (off the main actor when
+    // built by AppState). Rendering, filtering and sorting must only
+    // read stored values: recomputing these per access (version max,
+    // date parsing, formatters, URL resolution) froze scrolling.
+    var latestVersion: AppVersion?
+    var iconURL: URL?
+    var screenshotURLs: [URL]
+    var downloadURL: URL?
+    var introduction: String?
+    var shortDescription: String?
+    var categoryName: String?
+    var formattedSize: String?
+    var formattedDate: String?
+    var installDeepLink: URL?
+    var showsNewBadge: Bool
+    var versionsDescending: [AppVersion]
+    var rawUpdateInfo: UpdateInfo?
+    var searchHaystack: String
+    /// Card meta line without the category: min OS · size · date · source.
+    var metaText: String
+    var latestReleaseDate: Date?
+    var latestSize: Int64?
 
     init(app: SourceApp, sourceName: String, sourceURL: URL, installed: InstalledApp?,
          occurrence: Int = 0) {
@@ -274,118 +308,174 @@ struct AppEntry: Identifiable, Sendable {
         self.sourceName = sourceName
         self.sourceURL = sourceURL
         self.installed = installed
-    }
-
-    var latestVersion: AppVersion? { app.latestVersion }
-
-    var iconURL: URL? { URLResolving.resolve(app.iconURLString, relativeTo: sourceURL) }
-    var screenshotURLs: [URL] {
-        app.screenshotURLStrings.compactMap { URLResolving.resolve($0, relativeTo: sourceURL) }
-    }
-    var downloadURL: URL? {
-        URLResolving.resolve(latestVersion?.downloadURLString, relativeTo: sourceURL)
-    }
-
-    /// Program introduction: app-level description first, then the version's.
-    var introduction: String? {
-        if let text = app.localizedDescription, !text.isEmpty { return text }
-        if let text = latestVersion?.localizedDescription, !text.isEmpty { return text }
-        return app.subtitle
-    }
-
-    /// One- or two-line summary for list cards: subtitle first.
-    var shortDescription: String? {
-        if let text = app.subtitle, !text.isEmpty { return text }
-        return introduction
-    }
-
-    /// Display category: common AltStore category keys localized to Chinese,
-    /// anything else shown as the source provided it.
-    var categoryName: String? {
-        guard let raw = app.category?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else { return nil }
-        let localized: [String: String] = [
-            "utilities": "工具", "utility": "工具", "tools": "工具",
-            "games": "游戏", "game": "游戏",
-            "entertainment": "娱乐",
-            "social": "社交", "social-networking": "社交",
-            "photo-video": "照片与视频", "photo & video": "照片与视频",
-            "photography": "照片与视频",
-            "productivity": "效率",
-            "developer": "开发者", "developer-tools": "开发者",
-            "lifestyle": "生活", "education": "教育", "finance": "财务",
-            "health-fitness": "健康健美", "health & fitness": "健康健美",
-            "music": "音乐", "news": "新闻", "reference": "参考",
-            "sports": "体育", "travel": "旅游", "weather": "天气",
-            "business": "商务", "graphics-design": "图形与设计",
-            "food-drink": "美食佳饮", "food & drink": "美食佳饮",
-            "kids": "儿童", "shopping": "购物", "stickers": "贴纸",
-            "navigation": "导航", "medical": "医疗", "books": "图书",
-        ]
-        return localized[raw.lowercased()] ?? raw
-    }
-
-    var formattedSize: String? {
-        guard let size = latestVersion?.size else { return nil }
-        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-    }
-
-    var formattedDate: String? {
-        guard let date = latestVersion?.date else { return nil }
-        return date.formatted(.dateTime.year().month().day())
-    }
-
-    /// livecontainer://install?url=<percent-encoded downloadURL>
-    var installDeepLink: URL? {
-        guard let downloadURL else { return nil }
-        var components = URLComponents()
-        components.scheme = "livecontainer"
-        components.host = "install"
-        components.queryItems = [URLQueryItem(name: "url", value: downloadURL.absoluteString)]
-        return components.url
+        let latest = app.latestVersion
+        self.latestVersion = latest
+        self.iconURL = URLResolving.resolve(app.iconURLString, relativeTo: sourceURL)
+        self.screenshotURLs = app.screenshotURLStrings.compactMap {
+            URLResolving.resolve($0, relativeTo: sourceURL)
+        }
+        let download = URLResolving.resolve(latest?.downloadURLString,
+                                            relativeTo: sourceURL)
+        self.downloadURL = download
+        let intro: String?
+        if let text = app.localizedDescription, !text.isEmpty {
+            intro = text
+        } else if let text = latest?.localizedDescription, !text.isEmpty {
+            intro = text
+        } else {
+            intro = app.subtitle
+        }
+        self.introduction = intro
+        if let text = app.subtitle, !text.isEmpty {
+            self.shortDescription = text
+        } else {
+            self.shortDescription = intro
+        }
+        self.categoryName = Self.localizedCategory(app.category)
+        self.formattedSize = latest?.size.map(Self.formatSize)
+        self.formattedDate = latest?.date.map(Self.formatDate)
+        if let download {
+            var components = URLComponents()
+            components.scheme = "livecontainer"
+            components.host = "install"
+            components.queryItems = [URLQueryItem(name: "url",
+                                                  value: download.absoluteString)]
+            self.installDeepLink = components.url
+        } else {
+            self.installDeepLink = nil
+        }
+        self.showsNewBadge = Self.isNewRelease(date: latest?.date, now: Date())
+        self.versionsDescending = app.versionsDescending
+        self.rawUpdateInfo = Self.makeRawUpdateInfo(installed: installed,
+                                                    latest: latest)
+        self.searchHaystack = [app.name, app.developerName ?? "",
+                               app.bundleIdentifier, sourceName,
+                               self.categoryName ?? "", app.subtitle ?? ""]
+            .joined(separator: " ").lowercased()
+        var metaParts: [String] = []
+        if let minOS = latest?.minOSVersion, !minOS.isEmpty {
+            metaParts.append("iOS \(minOS)+")
+        }
+        if let formattedSize = self.formattedSize { metaParts.append(formattedSize) }
+        if let formattedDate = self.formattedDate { metaParts.append(formattedDate) }
+        metaParts.append(sourceName)
+        self.metaText = metaParts.joined(separator: " · ")
+        self.latestReleaseDate = latest?.date
+        self.latestSize = latest?.size
     }
 
     var isInstalled: Bool { installed != nil }
 
-    /// Latest version released within the last 7 days.
-    func isNewRelease(now: Date = Date()) -> Bool {
-        guard let date = latestVersion?.date else { return false }
-        let age = now.timeIntervalSince(date)
-        return age >= -86_400 && age <= 7 * 86_400
+    /// Non-nil when an update is available and not ignored by the user.
+    var updateInfo: UpdateInfo? {
+        updateIgnored ? nil : rawUpdateInfo
     }
 
-    /// Versions newest-first, for the detail-page history list.
-    var versionsDescending: [AppVersion] {
-        app.versions.sorted {
-            VersionComparator.compareVersions($0, $1) == .orderedDescending
-        }
+    /// Latest version released within the last 7 days.
+    func isNewRelease(now: Date = Date()) -> Bool {
+        Self.isNewRelease(date: latestReleaseDate, now: now)
+    }
+
+    static func isNewRelease(date: Date?, now: Date) -> Bool {
+        guard let date else { return false }
+        let age = now.timeIntervalSince(date)
+        return age >= -86_400 && age <= 7 * 86_400
     }
 
     func downloadURL(for version: AppVersion) -> URL? {
         URLResolving.resolve(version.downloadURLString, relativeTo: sourceURL)
     }
 
-    /// Update offered by the source, ignoring the user's ignore choice.
-    var rawUpdateInfo: UpdateInfo? {
+    static func makeRawUpdateInfo(installed: InstalledApp?,
+                                  latest: AppVersion?) -> UpdateInfo? {
         guard let installed, let installedVersion = installed.version,
-              let latest = latestVersion else { return nil }
+              let latest else { return nil }
         let order = VersionComparator.compare(installedVersion, latest.version)
         if order == .orderedAscending {
-            return UpdateInfo(installedVersion: installedVersion, latestVersion: latest.version,
+            return UpdateInfo(installedVersion: installedVersion,
+                              latestVersion: latest.version,
                               latestBuildVersion: latest.buildVersion)
         }
         if order == .orderedSame,
-           VersionComparator.compareBuild(installed.buildVersion, latest.buildVersion) == .orderedAscending {
-            return UpdateInfo(installedVersion: installedVersion, latestVersion: latest.version,
+           VersionComparator.compareBuild(installed.buildVersion,
+                                          latest.buildVersion) == .orderedAscending {
+            return UpdateInfo(installedVersion: installedVersion,
+                              latestVersion: latest.version,
                               latestBuildVersion: latest.buildVersion)
         }
         return nil
     }
 
-    /// Non-nil when an update is available and not ignored by the user.
-    var updateInfo: UpdateInfo? {
-        updateIgnored ? nil : rawUpdateInfo
+    /// Display category: common AltStore category keys localized to
+    /// Chinese, anything else shown as the source provided it.
+    static func localizedCategory(_ rawCategory: String?) -> String? {
+        guard let raw = rawCategory?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return categoryNames[raw.lowercased()] ?? raw
+    }
+
+    private static let categoryNames: [String: String] = [
+        "utilities": "工具", "utility": "工具", "tools": "工具",
+        "games": "游戏", "game": "游戏",
+        "entertainment": "娱乐",
+        "social": "社交", "social-networking": "社交",
+        "photo-video": "照片与视频", "photo & video": "照片与视频",
+        "photography": "照片与视频",
+        "productivity": "效率",
+        "developer": "开发者", "developer-tools": "开发者",
+        "lifestyle": "生活", "education": "教育", "finance": "财务",
+        "health-fitness": "健康健美", "health & fitness": "健康健美",
+        "music": "音乐", "news": "新闻", "reference": "参考",
+        "sports": "体育", "travel": "旅游", "weather": "天气",
+        "business": "商务", "graphics-design": "图形与设计",
+        "food-drink": "美食佳饮", "food & drink": "美食佳饮",
+        "kids": "儿童", "shopping": "购物", "stickers": "贴纸",
+        "navigation": "导航", "medical": "医疗", "books": "图书",
+    ]
+
+    /// Cheap byte-count formatting (ByteCountFormatter per entry was
+    /// measurable when building hundreds of entries).
+    static func formatSize(_ bytes: Int64) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = Double(bytes)
+        var unit = 0
+        while value >= 1000, unit < units.count - 1 {
+            value /= 1000
+            unit += 1
+        }
+        if unit == 0 { return "\(bytes) B" }
+        return String(format: value >= 100 ? "%.0f %@" : "%.1f %@",
+                      value, units[unit])
+    }
+
+    static func formatDate(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day],
+                                                    from: date)
+        return String(format: "%d-%02d-%02d",
+                      parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// Card-relevant equality: lets SwiftUI skip re-rendering unchanged
+    /// cards and lets AppState skip republishing identical lists.
+    static func == (lhs: AppEntry, rhs: AppEntry) -> Bool {
+        lhs.id == rhs.id
+            && lhs.installed == rhs.installed
+            && lhs.isFavorite == rhs.isFavorite
+            && lhs.updateIgnored == rhs.updateIgnored
+            && lhs.latestVersion == rhs.latestVersion
+            && lhs.app.name == rhs.app.name
+            && lhs.app.bundleIdentifier == rhs.app.bundleIdentifier
+            && lhs.app.developerName == rhs.app.developerName
+            && lhs.app.subtitle == rhs.app.subtitle
+            && lhs.iconURL == rhs.iconURL
+            && lhs.downloadURL == rhs.downloadURL
+            && lhs.categoryName == rhs.categoryName
+            && lhs.sourceName == rhs.sourceName
+            && lhs.rawUpdateInfo == rhs.rawUpdateInfo
+            && lhs.showsNewBadge == rhs.showsNewBadge
+            && lhs.metaText == rhs.metaText
+            && lhs.shortDescription == rhs.shortDescription
     }
 }
 
@@ -463,7 +553,7 @@ enum EntrySorting {
             return entries.sorted { a, b in
                 let tierA = tier(a), tierB = tier(b)
                 if tierA != tierB { return tierA < tierB }
-                let dateA = a.latestVersion?.date, dateB = b.latestVersion?.date
+                let dateA = a.latestReleaseDate, dateB = b.latestReleaseDate
                 if dateA != dateB {
                     guard let dateA else { return false }
                     guard let dateB else { return true }
@@ -475,7 +565,7 @@ enum EntrySorting {
             return entries.sorted(by: nameOrder)
         case .size:
             return entries.sorted { a, b in
-                let sizeA = a.latestVersion?.size, sizeB = b.latestVersion?.size
+                let sizeA = a.latestSize, sizeB = b.latestSize
                 if sizeA != sizeB {
                     guard let sizeA else { return false }
                     guard let sizeB else { return true }
