@@ -2,7 +2,7 @@
 
 一个装进 [LiveContainer](https://github.com/khanhduytran0/LiveContainer) 里运行的原生 iOS SwiftUI App（iOS 16+），用来浏览 LiveContainer 已添加源中的全部 App：
 
-- 列表以卡片展示所有源的全部 App：大图标、名称、开发者、版本胶囊、简介、分类/最低系统/大小/更新日期元信息，以及随状态变化的「+ 安装 / 更新 / 已安装」按钮（安装与更新直接跳回 LiveContainer，已安装则打开详情）；支持搜索、按源筛选、分类筛选 chips（带数量）、「仅看可更新」开关、下拉刷新，深色模式自适应。
+- 列表以卡片展示所有源的全部 App：大图标、名称、开发者、版本胶囊、简介、分类/最低系统/大小/更新日期元信息，以及随状态变化的「+ 安装 / 更新 / 已安装」按钮（安装与更新调起另一个 LiveContainer 实例完成安装（默认 LiveContainer2，可在右上角菜单切换调起方式），已安装则打开详情）；支持搜索、按源筛选、分类筛选 chips（带数量）、「仅看可更新」开关、下拉刷新，深色模式自适应。
 - 点击任意 App 弹出详情：大图标、开发者、副标题、分类/版本/最低系统/大小/更新日期信息胶囊、安装与复制链接按钮；截图横滑轮播在简介之前，点截图可全屏左右滑动查看；另有版本/构建号、发布日期、Bundle ID、已安装状态与版本对比。
 - 已安装程序的更新提醒：与源中最高版本对比，可更新的在列表里显示「可更新 旧 → 新」徽标；新发现的更新会发本地通知（同一 App 同一新版本只提醒一次）。
 
@@ -18,7 +18,7 @@ guest App 运行时，LiveContainer 会设置环境变量 `LC_HOME_PATH`，指�
 2. 扫描 `$LC_HOME_PATH/Documents/Applications/*.app/`，读每个 bundle 的 `Info.plist`（`CFBundleIdentifier` / `CFBundleShortVersionString` / `CFBundleVersion`）得到已安装列表；若存在 `LCAppInfo.plist` 且其中的 `LCOrignalBundleIdentifier`（注意原拼写）非空，优先用它作为 Bundle ID，因为 LiveContainer 可能改写过 bundle id。
 3. 并发拉取每个源的 JSON（也支持 LiveContainer 里以本地文件路径添加的源），解析 `apps[]`（兼容 `versions[]` 数组与 legacy 顶层 `version`/`downloadURL` 字段、`releaseDate`/`date`/`versionDate` 日期字段、截图字符串数组/对象数组/`{"iphone":[…],"ipad":[…]}` 设备分组格式、相对 URL 按源 URL 解析）。共享 App（存放在 App Group 的 `LiveContainer/Applications` 等目录）也会一并扫描，与私有目录去重合并，同一 App 多份时以版本最高的一份判定更新。
 4. 按 Bundle ID 把源中 App 与已安装 App 匹配，取源中最高版本（版本比较：去 `v` 前缀、按 `.`/`-`/`_` 分段、数字段数值比较；版本相同再比 buildVersion）判定是否可更新。
-5. 安装/更新通过深链 `livecontainer://install?url=<percent-encoded downloadURL>` 交回 LiveContainer 处理。
+5. 安装/更新通过深链 `<scheme>://install?url=<percent-encoded downloadURL>` 调起 LiveContainer 处理。本 App 本身运行在 LiveContainer（通常是第一个实例）内，调起本实例的 `livecontainer://` 并不能可靠触发安装，因此默认优先调起第二个实例 `livecontainer2://`，失败时依次尝试 `livecontainer3://`、`livecontainer://`；调起方式可在列表页右上角菜单「安装调起方式」中切换（自动/LiveContainer2/LiveContainer3/本实例）。全部失败时会弹窗提示并可复制下载链接手动安装。
 
 ## 构建
 
@@ -78,7 +78,8 @@ Bundle ID 为 `com.jhon.lcsourcesplugin`，显示名「源浏览器」。
 project.yml                     XcodeGen 工程定义
 LCSourcesPlugin/
   LCSourcesPluginApp.swift      @main 入口、后台任务注册、通知代理
-  ContentView.swift             列表 / 搜索 / 筛选 / 添加源 / 选文件夹
+  ContentView.swift             列表 / 搜索 / 筛选 / 添加源 / 选文件夹 / 安装调起方式设置
+  InstallLauncher.swift         调起 LiveContainer 实例安装（livecontainer2 优先，失败回退）
   AppDetailView.swift           详情 sheet（信息胶囊、截图轮播/全屏查看、简介、安装深链）
   AppState.swift                ViewModel：合并源、拉取、更新判定、通知
   Models.swift                  AltStore 源模型与容错解码
@@ -87,9 +88,11 @@ LCSourcesPlugin/
   SourceService.swift           源 JSON 拉取
   NotificationManager.swift     更新本地通知（去重）
   Info.plist                    显示名、后台模式、BGTask 标识符
+  Assets.xcassets/             App 图标（AppIcon，1024 单尺寸）
 LCSourcesPluginTests/           单元测试（版本比较、源解码、更新判定）
 sample-source.json              示例源
 scripts/validate.py             离线校验（示例源、project.yml、版本比较镜像用例）
+Scripts/generate-app-icon.sh    构建前由内嵌 base64 生成 App 图标 PNG（仓库不存二进制文件）
 .github/workflows/build-ipa.yml GitHub Actions 构建未签名 IPA
 ```
 
