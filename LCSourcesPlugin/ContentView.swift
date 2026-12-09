@@ -58,6 +58,14 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 filterBar
+                if state.sourceURLsFromCache {
+                    Text("源列表来自上次同步（副实例无法直接读取主 LC 源）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.bottom, 4)
+                }
                 if !categoryCounts.isEmpty {
                     categoryChips
                 }
@@ -145,7 +153,7 @@ struct ContentView: View {
             .alert("安装使用说明", isPresented: $showingInstallGuide) {
                 Button("好", role: .cancel) {}
             } message: {
-                Text("安装只能由主 LiveContainer 完成，副 LiveContainer（灰色图标）只能启动 App、不能安装。请先在主 LiveContainer 里把「源浏览器」转换为共享 App（Shared App），再从副 LiveContainer 启动它，或在主 LiveContainer 里以多任务（Multitask）方式启动；之后点「安装/更新」会调起主 LiveContainer 完成安装。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 可能会提示重启后安装。")
+                Text(InstallLauncher.guidanceText)
             }
             .alert("无法调起安装", isPresented: Binding(
                 get: { installFailureEntry != nil },
@@ -159,7 +167,7 @@ struct ContentView: View {
                 }
                 Button("好", role: .cancel) { installFailureEntry = nil }
             } message: {
-                Text("未能调起主 LiveContainer 安装。安装只能由主 LiveContainer 完成，副 LiveContainer（灰色图标）只能启动 App、不能安装。请先在主 LiveContainer 里把「源浏览器」转换为共享 App（Shared App），再从副 LiveContainer 启动它，或在主 LiveContainer 里以多任务（Multitask）方式启动；之后点「安装/更新」会调起主 LiveContainer 完成安装。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 可能会提示重启后安装。也可以复制下载链接后手动在主 LiveContainer 中安装。")
+                Text("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。")
             }
         }
     }
@@ -238,7 +246,7 @@ struct ContentView: View {
                 title: "没有找到源",
                 message: state.homePath == nil
                     ? "未检测到 LiveContainer 环境（LC_HOME_PATH）。请在 LiveContainer 里运行本 App，或手动选择 LiveContainer 的 Documents 文件夹 / 添加源 URL。"
-                    : "LiveContainer 里还没有添加源，或未能读取到源列表。可以手动选择文件夹或添加源 URL。")
+                    : "LiveContainer 里还没有添加源，或未能读取到源列表。若在副 LiveContainer（灰色图标）中打开，副实例无法直接读取主 LiveContainer 的源列表：请先在主 LiveContainer 中打开一次本 App 同步源列表，之后副实例即可显示；或手动选择文件夹 / 添加源 URL。")
         } else if filteredEntries.isEmpty {
             emptyState(
                 icon: "magnifyingglass",
