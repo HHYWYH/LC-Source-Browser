@@ -261,6 +261,10 @@ struct AppEntry: Identifiable, Sendable {
     var sourceName: String
     var sourceURL: URL
     var installed: InstalledApp?
+    /// Set by AppState from persisted user preferences.
+    var isFavorite = false
+    /// True when the user ignored the currently offered update version.
+    var updateIgnored = false
 
     init(app: SourceApp, sourceName: String, sourceURL: URL, installed: InstalledApp?,
          occurrence: Int = 0) {
@@ -344,8 +348,26 @@ struct AppEntry: Identifiable, Sendable {
 
     var isInstalled: Bool { installed != nil }
 
-    /// Non-nil when the source offers something newer than what is installed.
-    var updateInfo: UpdateInfo? {
+    /// Latest version released within the last 7 days.
+    func isNewRelease(now: Date = Date()) -> Bool {
+        guard let date = latestVersion?.date else { return false }
+        let age = now.timeIntervalSince(date)
+        return age >= -86_400 && age <= 7 * 86_400
+    }
+
+    /// Versions newest-first, for the detail-page history list.
+    var versionsDescending: [AppVersion] {
+        app.versions.sorted {
+            VersionComparator.compareVersions($0, $1) == .orderedDescending
+        }
+    }
+
+    func downloadURL(for version: AppVersion) -> URL? {
+        URLResolving.resolve(version.downloadURLString, relativeTo: sourceURL)
+    }
+
+    /// Update offered by the source, ignoring the user's ignore choice.
+    var rawUpdateInfo: UpdateInfo? {
         guard let installed, let installedVersion = installed.version,
               let latest = latestVersion else { return nil }
         let order = VersionComparator.compare(installedVersion, latest.version)
@@ -360,6 +382,11 @@ struct AppEntry: Identifiable, Sendable {
         }
         return nil
     }
+
+    /// Non-nil when an update is available and not ignored by the user.
+    var updateInfo: UpdateInfo? {
+        updateIgnored ? nil : rawUpdateInfo
+    }
 }
 
 /// An install/update launched from this app, tracked so the installed
@@ -370,12 +397,17 @@ struct PendingInstall: Sendable, Equatable {
     var expectedVersion: String?
     var expectedBuildVersion: String?
     var launchedAt: Date
+    /// True when installing a specific (e.g. older) version: only an
+    /// exact version/build match counts as completion.
+    var exactVersionMatch = false
 
     init(bundleIdentifier: String, expectedVersion: String?,
-         expectedBuildVersion: String? = nil, launchedAt: Date = Date()) {
+         expectedBuildVersion: String? = nil, exactVersionMatch: Bool = false,
+         launchedAt: Date = Date()) {
         self.bundleIdentifier = BundleID.normalized(bundleIdentifier)
         self.expectedVersion = expectedVersion
         self.expectedBuildVersion = expectedBuildVersion
+        self.exactVersionMatch = exactVersionMatch
         self.launchedAt = launchedAt
     }
 
@@ -386,6 +418,12 @@ struct PendingInstall: Sendable, Equatable {
         guard let expectedVersion else { return true }
         guard let installedVersion = installed.version else { return false }
         let order = VersionComparator.compare(installedVersion, expectedVersion)
+        if exactVersionMatch {
+            guard order == .orderedSame else { return false }
+            guard let expectedBuildVersion else { return true }
+            return VersionComparator.compareBuild(installed.buildVersion,
+                                                  expectedBuildVersion) == .orderedSame
+        }
         if order == .orderedDescending { return true }
         guard order == .orderedSame else { return false }
         guard let expectedBuildVersion else { return true }
@@ -398,6 +436,93 @@ struct UpdateInfo: Sendable, Hashable {
     var installedVersion: String
     var latestVersion: String
     var latestBuildVersion: String?
+}
+
+// MARK: - Sorting / favorites / ignored versions (pure, unit-tested)
+
+enum EntrySortOrder: String, CaseIterable, Sendable {
+    case recentlyUpdated
+    case name
+    case size
+
+    var title: String {
+        switch self {
+        case .recentlyUpdated: return "最近更新"
+        case .name: return "名称"
+        case .size: return "大小"
+        }
+    }
+}
+
+enum EntrySorting {
+    static func sorted(_ entries: [AppEntry], order: EntrySortOrder) -> [AppEntry] {
+        switch order {
+        case .recentlyUpdated:
+            // Updatable pinned first (favorites among them first of all),
+            // then release date descending; undated entries last.
+            return entries.sorted { a, b in
+                let tierA = tier(a), tierB = tier(b)
+                if tierA != tierB { return tierA < tierB }
+                let dateA = a.latestVersion?.date, dateB = b.latestVersion?.date
+                if dateA != dateB {
+                    guard let dateA else { return false }
+                    guard let dateB else { return true }
+                    return dateA > dateB
+                }
+                return nameOrder(a, b)
+            }
+        case .name:
+            return entries.sorted(by: nameOrder)
+        case .size:
+            return entries.sorted { a, b in
+                let sizeA = a.latestVersion?.size, sizeB = b.latestVersion?.size
+                if sizeA != sizeB {
+                    guard let sizeA else { return false }
+                    guard let sizeB else { return true }
+                    return sizeA > sizeB
+                }
+                return nameOrder(a, b)
+            }
+        }
+    }
+
+    private static func tier(_ entry: AppEntry) -> Int {
+        if entry.updateInfo != nil { return entry.isFavorite ? 0 : 1 }
+        return 2
+    }
+
+    private static func nameOrder(_ a: AppEntry, _ b: AppEntry) -> Bool {
+        a.app.name.localizedCaseInsensitiveCompare(b.app.name) == .orderedAscending
+    }
+}
+
+/// Favorite bundle identifiers (normalized), persisted as a string array.
+enum FavoriteApps {
+    static func toggled(_ favorites: Set<String>, bundleIdentifier: String) -> Set<String> {
+        var result = favorites
+        let key = BundleID.normalized(bundleIdentifier)
+        if result.contains(key) { result.remove(key) } else { result.insert(key) }
+        return result
+    }
+
+    static func contains(_ favorites: Set<String>, bundleIdentifier: String) -> Bool {
+        favorites.contains(BundleID.normalized(bundleIdentifier))
+    }
+}
+
+/// Ignored update versions, keyed "bundle|version|build" (bundle normalized).
+/// A newer version than the ignored one does not match and reappears.
+enum IgnoredVersions {
+    static func key(bundleIdentifier: String, version: String,
+                    buildVersion: String?) -> String {
+        "\(BundleID.normalized(bundleIdentifier))|\(version)|\(buildVersion ?? "")"
+    }
+
+    static func isIgnored(_ ignored: Set<String>, bundleIdentifier: String,
+                          version: String, buildVersion: String?) -> Bool {
+        ignored.contains(key(bundleIdentifier: bundleIdentifier,
+                             version: version, buildVersion: buildVersion))
+    }
 }
 
 // MARK: - Helpers
