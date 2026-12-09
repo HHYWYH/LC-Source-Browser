@@ -11,8 +11,11 @@ import UIKit
 /// secondary instance (as a Shared App launched from LiveContainer2) or in
 /// multitask mode in the primary, and always target the primary scheme
 /// here. If this app runs normally (non-multitask) inside the primary,
-/// LiveContainer's guest hook intercepts the install link and offers to
-/// restart into the host to perform the installation.
+/// LiveContainer's guest hook intercepts the install link, shows a
+/// restart-to-install prompt and stops handling the URL without queuing
+/// any pending install — restarting does NOT then install anything. In
+/// that mode the download-and-share button in the detail view is the
+/// working fallback.
 enum InstallLauncher {
     /// Legacy @AppStorage key from v1.3, kept for compatibility. Any stored
     /// value (including "livecontainer2"/"livecontainer3"/"auto") is now
@@ -21,6 +24,15 @@ enum InstallLauncher {
 
     /// The only scheme that can install/manage apps.
     static let primaryScheme = "livecontainer"
+
+    /// Shared explanation of the working launch modes, shown in the
+    /// install guide and install-failure alerts.
+    static let guidanceText = """
+    推荐：在主 LiveContainer 里长按「源浏览器」→ 多任务（Multitask）启动，源可直接读取，点「安装/更新」可调起主 LiveContainer 安装。\
+    也可以先在主 LiveContainer 里打开一次本 App 同步源列表，再把「源浏览器」转换为共享 App（Shared App）后从副 LiveContainer（灰色图标）启动，点安装同样调起主 LiveContainer；但副实例里只能看到共享的已安装 App，私有 App 可能不显示。\
+    若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 只会提示重启安装且不会排队，清除后台重启后也不会执行安装，无法用深链安装；此时请改用多任务启动，或在 App 详情页点「下载 IPA 并分享安装」，下载后在分享菜单里选择 LiveContainer。\
+    安装只能由主 LiveContainer 完成，副 LiveContainer 只能启动 App、不能安装。
+    """
 
     /// Opens the primary LiveContainer install deep link; calls `onFailure`
     /// on the main queue if it could not be opened.
