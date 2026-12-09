@@ -2,8 +2,8 @@
 
 一个装进 [LiveContainer](https://github.com/khanhduytran0/LiveContainer) 里运行的原生 iOS SwiftUI App（iOS 16+），用来浏览 LiveContainer 已添加源中的全部 App：
 
-- 列表以卡片展示所有源的全部 App：大图标、名称、开发者、版本胶囊、简介、分类/最低系统/大小/更新日期元信息，以及随状态变化的「+ 安装 / 更新 / 已安装」按钮（安装与更新调起主 LiveContainer 完成安装，已安装则打开详情；本 App 需以共享 App 形式从副 LiveContainer 启动，或在主 LiveContainer 里多任务启动，详见「原理」第 5 点）；支持搜索、按源筛选、分类筛选 chips（带数量）、「仅看可更新」开关、下拉刷新，深色模式自适应。
-- 点击任意 App 弹出详情：大图标、开发者、副标题、分类/版本/最低系统/大小/更新日期信息胶囊、安装与复制链接按钮；截图横滑轮播在简介之前，点截图可全屏左右滑动查看；另有版本/构建号、发布日期、Bundle ID、已安装状态与版本对比。
+- 列表以卡片展示所有源的全部 App：大图标、名称、开发者、版本胶囊、简介、分类/最低系统/大小/更新日期元信息，以及随状态变化的「+ 安装 / 更新 / 已安装」按钮（安装与更新调起主 LiveContainer 完成安装，已安装则打开详情；推荐在主 LiveContainer 里多任务启动本 App，详见「原理」第 5 点）；支持搜索、按源筛选、分类筛选 chips（带数量）、「仅看可更新」开关、下拉刷新，深色模式自适应。
+- 点击任意 App 弹出详情：大图标、开发者、副标题、分类/版本/最低系统/大小/更新日期信息胶囊、安装、下载 IPA 并分享安装与复制链接按钮；截图横滑轮播在简介之前，点截图可全屏左右滑动查看；另有版本/构建号、发布日期、Bundle ID、已安装状态与版本对比。
 - 已安装程序的更新提醒：与源中最高版本对比，可更新的在列表里显示「可更新 旧 → 新」徽标；新发现的更新会发本地通知（同一 App 同一新版本只提醒一次）。
 
 ## 为什么是 App，而不是 tweak 插件
@@ -14,11 +14,11 @@ LiveContainer 的 tweak（dylib）只会注入到 guest App 的进程里，无�
 
 guest App 运行时，LiveContainer 会设置环境变量 `LC_HOME_PATH`，指向 LiveContainer 原始的 HOME 目录。本 App 启动时：
 
-1. 扫描 `$LC_HOME_PATH/Library/Preferences/*.plist`，找到含 `LCAltStoreSourceURLs` 键的 plist，读出已添加源的 URL 列表（AltStore 风格 JSON 源）。
+1. 扫描 `$LC_HOME_PATH/Library/Preferences/*.plist`，找到含 `LCAltStoreSourceURLs` 键的 plist，读出已添加源的 URL 列表（AltStore 风格 JSON 源）。源列表只存在主 LiveContainer 的偏好设置里，副实例（LiveContainer2/3）读不到；因此每次成功读到源列表后，本 App 会把它缓存到 UserDefaults 和 App Group 的 `LiveContainer/SourceBrowser/sources.json`，在副实例里打开时自动用缓存显示（列表页会提示「源列表来自上次同步」）。所以先在主 LiveContainer 里打开一次本 App 同步，之后副实例里也能看到已添加源。
 2. 扫描 `$LC_HOME_PATH/Documents/Applications/*.app/`，读每个 bundle 的 `Info.plist`（`CFBundleIdentifier` / `CFBundleShortVersionString` / `CFBundleVersion`）得到已安装列表；若存在 `LCAppInfo.plist` 且其中的 `LCOrignalBundleIdentifier`（注意原拼写）非空，优先用它作为 Bundle ID，因为 LiveContainer 可能改写过 bundle id。
 3. 并发拉取每个源的 JSON（也支持 LiveContainer 里以本地文件路径添加的源），解析 `apps[]`（兼容 `versions[]` 数组与 legacy 顶层 `version`/`downloadURL` 字段、`releaseDate`/`date`/`versionDate` 日期字段、截图字符串数组/对象数组/`{"iphone":[…],"ipad":[…]}` 设备分组格式、相对 URL 按源 URL 解析）。共享 App（存放在 App Group 的 `LiveContainer/Applications` 等目录）也会一并扫描，与私有目录去重合并，同一 App 多份时以版本最高的一份判定更新。
 4. 按 Bundle ID 把源中 App 与已安装 App 匹配，取源中最高版本（版本比较：去 `v` 前缀、按 `.`/`-`/`_` 分段、数字段数值比较；版本相同再比 buildVersion）判定是否可更新。
-5. 安装/更新通过深链 `livecontainer://install?url=<percent-encoded downloadURL>` 调起**主** LiveContainer 处理——只有主实例能安装/管理 App，副实例（`livecontainer2://`/`livecontainer3://`）只能启动 App，调起其安装只会提示「请在主 LiveContainer 中管理 App」。因此正确用法是反过来：先在主 LiveContainer 里把本 App 转换为共享 App（Shared App），再从副 LiveContainer（灰色图标）启动它，或在主 LiveContainer 里以多任务（Multitask）方式启动；点「安装/更新」即会调起主 LiveContainer 完成安装。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 可能会提示重启后安装。调起失败时会弹窗说明并可复制下载链接手动安装；列表页右上角菜单「安装使用说明」也有同样说明。
+5. 安装/更新通过深链 `livecontainer://install?url=<percent-encoded downloadURL>` 调起**主** LiveContainer 处理——只有主实例能安装/管理 App，副实例（`livecontainer2://`/`livecontainer3://`）只能启动 App，调起其安装只会提示「请在主 LiveContainer 中管理 App」。推荐用法：在主 LiveContainer 里长按本 App → 多任务（Multitask）启动，源可直接读取，点「安装/更新」由主实例完成安装。也可以先在主实例打开一次同步源列表，再把本 App 转换为共享 App（Shared App）后从副 LiveContainer（灰色图标）启动，点安装同样调起主实例；但副实例里只能看到共享的已安装 App，私有 App 可能不显示。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 只会提示重启安装且不会排队，清除后台重启后也不会执行安装，深链无法安装；此时改用多任务启动，或在详情页点「下载 IPA 并分享安装」，下载后在分享菜单里选择 LiveContainer（也可存到文件 App）。调起失败时会弹窗说明并可复制下载链接手动安装；列表页右上角菜单「安装使用说明」也有同样说明。
 
 ## 构建
 
@@ -70,7 +70,8 @@ Bundle ID 为 `com.jhon.lcsourcesplugin`，显示名「源浏览器」。
 - 共享 App 目录已自动扫描（`group.com.kdt.livecontainer` 与 `group.com.SideStore.SideStore` 两个 App Group）；若你的 LiveContainer 使用了其他 App Group 或外部目录，自动扫描可能不全，请用手动选择文件夹兜底。
 - 源 JSON 中没有 `downloadURL` 的 App 无法安装，只能查看介绍。
 - 更新判定依赖源与已安装包的 Bundle ID 一致；被改过 Bundle ID 且 `LCAppInfo.plist` 缺失的 App 可能匹配不上。
-- 本 App 只做信息展示与跳转安装，不负责签名、注入或下载管理，这些仍由 LiveContainer 完成。
+- 除详情页「下载 IPA 并分享安装」会把 IPA 下载到临时目录供分享外，本 App 只做信息展示与跳转安装，不负责签名或注入，这些仍由 LiveContainer 完成。
+- 在副 LiveContainer 里源列表来自上次同步缓存（见「原理」第 1 点）；在主实例里增删源后，需在主实例里打开一次本 App 才会更新缓存。副实例里也只能看到共享的已安装 App，私有 App 的更新状态可能不显示。
 
 ## 工程结构
 
@@ -80,7 +81,7 @@ LCSourcesPlugin/
   LCSourcesPluginApp.swift      @main 入口、后台任务注册、通知代理
   ContentView.swift             列表 / 搜索 / 筛选 / 添加源 / 选文件夹 / 安装使用说明
   InstallLauncher.swift         调起主 LiveContainer 安装（livecontainer://install）
-  AppDetailView.swift           详情 sheet（信息胶囊、截图轮播/全屏查看、简介、安装深链）
+  AppDetailView.swift           详情 sheet（信息胶囊、截图轮播/全屏查看、简介、安装深链、下载 IPA 分享）
   AppState.swift                ViewModel：合并源、拉取、更新判定、通知
   Models.swift                  AltStore 源模型与容错解码
   VersionComparator.swift       版本比较
