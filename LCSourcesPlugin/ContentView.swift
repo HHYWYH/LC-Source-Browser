@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var state: AppState
+    @Environment(\.openURL) private var openURL
     @State private var showingInstallGuide = false
     @State private var installFailureEntry: AppEntry?
     @State private var searchText = ""
@@ -110,6 +111,21 @@ struct ContentView: View {
                             showingInstallGuide = true
                         } label: {
                             Label("安装使用说明", systemImage: "arrow.up.forward.app")
+                        }
+                        Divider()
+                        Button {
+                            if let url = URL(string: "https://github.com/HHYWYH/LC-Source-Browser") {
+                                openURL(url)
+                            }
+                        } label: {
+                            Label("支持作者 · GitHub 点 Star", systemImage: "star.fill")
+                        }
+                        Button {
+                            if let url = URL(string: "https://github.com/HHYWYH") {
+                                openURL(url)
+                            }
+                        } label: {
+                            Label("作者主页 HHYWYH", systemImage: "person.crop.circle")
                         }
                     } label: {
                         Image(systemName: "plus.circle")
