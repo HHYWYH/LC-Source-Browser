@@ -32,7 +32,76 @@ final class AppState: ObservableObject {
     private(set) var pendingInstall: PendingInstall?
     private var pendingPollTask: Task<Void, Never>?
 
-    private init() {}
+    // MARK: User preferences (persisted)
+
+    private static let sortOrderKey = "EntrySortOrder"
+    private static let favoritesKey = "FavoriteBundleIDs"
+    private static let ignoredVersionsKey = "IgnoredUpdateVersions"
+
+    @Published private(set) var sortOrder: EntrySortOrder
+    @Published private(set) var favoriteBundleIDs: Set<String>
+    @Published private(set) var ignoredVersions: Set<String>
+
+    private init() {
+        sortOrder = EntrySortOrder(
+            rawValue: UserDefaults.standard.string(forKey: Self.sortOrderKey) ?? "")
+            ?? .recentlyUpdated
+        favoriteBundleIDs = Set(
+            UserDefaults.standard.stringArray(forKey: Self.favoritesKey) ?? [])
+        ignoredVersions = Set(
+            UserDefaults.standard.stringArray(forKey: Self.ignoredVersionsKey) ?? [])
+    }
+
+    func setSortOrder(_ order: EntrySortOrder) {
+        sortOrder = order
+        UserDefaults.standard.set(order.rawValue, forKey: Self.sortOrderKey)
+    }
+
+    func toggleFavorite(_ entry: AppEntry) {
+        favoriteBundleIDs = FavoriteApps.toggled(
+            favoriteBundleIDs, bundleIdentifier: entry.app.bundleIdentifier)
+        UserDefaults.standard.set(Array(favoriteBundleIDs).sorted(),
+                                  forKey: Self.favoritesKey)
+        applyEntryPreferences()
+    }
+
+    /// Ignore the update version currently offered for this entry.
+    func ignoreUpdate(_ entry: AppEntry) {
+        guard let latest = entry.latestVersion else { return }
+        ignoredVersions.insert(IgnoredVersions.key(
+            bundleIdentifier: entry.app.bundleIdentifier,
+            version: latest.version, buildVersion: latest.buildVersion))
+        UserDefaults.standard.set(Array(ignoredVersions).sorted(),
+                                  forKey: Self.ignoredVersionsKey)
+        applyEntryPreferences()
+    }
+
+    func unignoreUpdate(_ entry: AppEntry) {
+        guard let latest = entry.latestVersion else { return }
+        ignoredVersions.remove(IgnoredVersions.key(
+            bundleIdentifier: entry.app.bundleIdentifier,
+            version: latest.version, buildVersion: latest.buildVersion))
+        UserDefaults.standard.set(Array(ignoredVersions).sorted(),
+                                  forKey: Self.ignoredVersionsKey)
+        applyEntryPreferences()
+    }
+
+    /// Stamp favorite/ignored flags onto entries from persisted prefs.
+    private func applyEntryPreferences() {
+        entries = entries.map { entry in
+            var entry = entry
+            entry.isFavorite = FavoriteApps.contains(
+                favoriteBundleIDs, bundleIdentifier: entry.app.bundleIdentifier)
+            if let latest = entry.latestVersion {
+                entry.updateIgnored = IgnoredVersions.isIgnored(
+                    ignoredVersions, bundleIdentifier: entry.app.bundleIdentifier,
+                    version: latest.version, buildVersion: latest.buildVersion)
+            } else {
+                entry.updateIgnored = false
+            }
+            return entry
+        }
+    }
 
     var updates: [AppEntry] { entries.filter { $0.updateInfo != nil } }
 
@@ -102,12 +171,15 @@ final class AppState: ObservableObject {
             }
         }
         entries = newEntries
+        applyEntryPreferences()
         sourceNames = names
         errors = newErrors
         lastLoadedAt = Date()
 
         await NotificationManager.notifyNewUpdates(
-            updates.compactMap { entry in
+            updates
+                .sorted { $0.isFavorite && !$1.isFavorite }
+                .compactMap { entry in
                 entry.updateInfo.map {
                     (name: entry.app.name, bundleID: entry.app.bundleIdentifier, info: $0)
                 }
@@ -169,11 +241,13 @@ final class AppState: ObservableObject {
     /// scene stays active while LiveContainer installs beside it.
     func noteInstallLaunched(bundleIdentifier: String,
                              expectedVersion: String?,
-                             expectedBuildVersion: String? = nil) {
+                             expectedBuildVersion: String? = nil,
+                             exactVersionMatch: Bool = false) {
         pendingInstall = PendingInstall(
             bundleIdentifier: bundleIdentifier,
             expectedVersion: expectedVersion,
-            expectedBuildVersion: expectedBuildVersion)
+            expectedBuildVersion: expectedBuildVersion,
+            exactVersionMatch: exactVersionMatch)
         startPendingPolling(delays: [3, 3, 4, 5, 5, 10, 15, 15])
     }
 
