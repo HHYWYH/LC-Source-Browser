@@ -120,13 +120,6 @@ struct ContentView: View {
                         } label: {
                             Label("支持作者 · GitHub 点 Star", systemImage: "star.fill")
                         }
-                        Button {
-                            if let url = URL(string: "https://github.com/HHYWYH") {
-                                openURL(url)
-                            }
-                        } label: {
-                            Label("作者主页 HHYWYH", systemImage: "person.crop.circle")
-                        }
                     } label: {
                         Image(systemName: "plus.circle")
                     }
