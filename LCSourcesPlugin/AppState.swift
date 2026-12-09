@@ -26,6 +26,20 @@ final class AppState: ObservableObject {
     @Published private(set) var hasManualFolder = LiveContainerDiscovery.hasFolderBookmark
     @Published private(set) var lastLoadedAt: Date?
 
+    // MARK: Self-update check
+
+    enum SelfUpdateAlert: Equatable {
+        case updateAvailable(SelfReleaseInfo)
+        case upToDate(current: String, latest: String)
+        case failed(String)
+    }
+
+    @Published var selfUpdateAlert: SelfUpdateAlert?
+    @Published private(set) var isCheckingSelfUpdate = false
+    private var selfUpdateShownThisSession: Set<String> = []
+    private static let selfUpdateLastCheckKey = "SelfUpdateLastCheckDate"
+    private static let selfUpdateIgnoredVersionKey = "SelfUpdateIgnoredVersion"
+
     /// Install/update most recently launched from this app, if any.
     /// While set, the installed list is re-scanned periodically so the
     /// update list refreshes itself once LiveContainer finishes.
@@ -261,6 +275,53 @@ final class AppState: ObservableObject {
             startPendingPolling(delays: [2, 3, 5, 10])
         }
         await loadIfStale()
+        await checkSelfUpdate(manual: false)
+    }
+
+    /// Check GitHub Releases for a newer 源浏览器. Automatic checks are
+    /// throttled to once per 6 hours and fail silently; a manual check
+    /// (menu "检查更新") bypasses throttle/ignore and always reports.
+    func checkSelfUpdate(manual: Bool) async {
+        guard !isCheckingSelfUpdate else { return }
+        let defaults = UserDefaults.standard
+        if !manual {
+            let last = defaults.object(forKey: Self.selfUpdateLastCheckKey) as? Date
+            guard !SelfUpdateLogic.isThrottled(lastCheck: last, now: Date())
+            else { return }
+        }
+        isCheckingSelfUpdate = true
+        defaults.set(Date(), forKey: Self.selfUpdateLastCheckKey)
+        defer { isCheckingSelfUpdate = false }
+        let current = SelfUpdateChecker.currentVersion
+        do {
+            let latest = try await SelfUpdateChecker.fetchLatest()
+            if manual {
+                if SelfUpdateLogic.isNewer(latest: latest.version, than: current) {
+                    selfUpdateShownThisSession.insert(latest.version)
+                    selfUpdateAlert = .updateAvailable(latest)
+                } else {
+                    selfUpdateAlert = .upToDate(current: current,
+                                                 latest: latest.version)
+                }
+            } else if SelfUpdateLogic.shouldPrompt(
+                latest: latest.version, current: current,
+                ignoredVersion: defaults.string(
+                    forKey: Self.selfUpdateIgnoredVersionKey),
+                shownThisSession: selfUpdateShownThisSession) {
+                selfUpdateShownThisSession.insert(latest.version)
+                selfUpdateAlert = .updateAvailable(latest)
+            }
+        } catch {
+            if manual {
+                selfUpdateAlert = .failed("无法获取最新版本信息，请检查网络后重试。")
+            }
+        }
+    }
+
+    func ignoreSelfUpdate(version: String) {
+        UserDefaults.standard.set(version,
+                                  forKey: Self.selfUpdateIgnoredVersionKey)
+        selfUpdateAlert = nil
     }
 
     private func startPendingPolling(delays: [UInt64]) {
