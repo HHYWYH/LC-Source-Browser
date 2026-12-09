@@ -326,6 +326,10 @@ struct ContentView: View {
         if entry.isInstalled && entry.updateInfo == nil {
             selectedEntry = entry
         } else if let downloadURL = entry.downloadURL {
+            state.noteInstallLaunched(
+                bundleIdentifier: entry.app.bundleIdentifier,
+                expectedVersion: entry.latestVersion?.version,
+                expectedBuildVersion: entry.latestVersion?.buildVersion)
             InstallLauncher.launch(downloadURL: downloadURL) {
                 installFailureEntry = entry
             }
