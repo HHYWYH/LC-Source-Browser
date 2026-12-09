@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "4"
 targets:
   LCSourcesPlugin:
     type: application
@@ -16,6 +16,9 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - LCSourcesPlugin
+    preBuildScripts:
+      - name: Generate App Icon
+        script: bash "$SRCROOT/Scripts/generate-app-icon.sh"
     info:
       path: LCSourcesPlugin/Info.plist
       properties:
@@ -39,6 +42,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jhon.lcsourcesplugin
         PRODUCT_NAME: LCSourcesPlugin
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
   LCSourcesPluginTests:
