@@ -45,6 +45,18 @@ enum SourceCacheLogic {
     static func shouldUseCachedBody(statusCode: Int, hasCachedBody: Bool) -> Bool {
         statusCode == 304 && hasCachedBody
     }
+
+    /// Content hash of a raw source body, for change detection: a
+    /// refresh whose hash matches the cached body must not republish
+    /// (rebuilding every entry froze scrolling in v1.12).
+    static func contentHash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func isUnchanged(cachedHash: String?, newHash: String) -> Bool {
+        guard let cachedHash, !cachedHash.isEmpty else { return false }
+        return cachedHash == newHash
+    }
 }
 
 /// Raw source JSON cached on disk under Caches/SourceBrowser/sources/,
@@ -122,6 +134,8 @@ enum SourceService {
         var url: URL
         var name: String
         var apps: [SourceApp]
+        /// SHA-256 of the raw body this was decoded from.
+        var contentHash: String = ""
     }
 
     enum FetchError: LocalizedError {
@@ -167,6 +181,13 @@ enum SourceService {
         return try? decode(entry.data, url: url)
     }
 
+    /// Hash of the cached body without decoding it, if any.
+    static func cachedContentHash(for url: URL) -> String? {
+        SourceDiskCache.load(for: url).map {
+            SourceCacheLogic.contentHash($0.data)
+        }
+    }
+
     /// Network fetch with conditional revalidation against the disk
     /// cache. `forceNetwork` (pull-to-refresh) skips validators so the
     /// server must return a fresh body. A successful body replaces the
@@ -202,6 +223,19 @@ enum SourceService {
         }
         // Decode before caching so a broken body never poisons the cache.
         let fetched = try decode(data, url: url)
+        if let cached,
+           SourceCacheLogic.isUnchanged(
+               cachedHash: SourceCacheLogic.contentHash(cached.data),
+               newHash: fetched.contentHash) {
+            // Same body: only refresh validators/timestamp, keep file.
+            SourceDiskCache.store(
+                cached.data, for: url,
+                etag: http?.value(forHTTPHeaderField: "ETag")
+                    ?? cached.metadata?.etag,
+                lastModified: http?.value(forHTTPHeaderField: "Last-Modified")
+                    ?? cached.metadata?.lastModified)
+            return fetched
+        }
         SourceDiskCache.store(
             data, for: url,
             etag: http?.value(forHTTPHeaderField: "ETag"),
@@ -214,7 +248,8 @@ enum SourceService {
             let source = try JSONDecoder().decode(AltStoreSource.self, from: data)
             let fallback = url.host ?? url.lastPathComponent
             let name = source.name?.isEmpty == false ? source.name! : fallback
-            return FetchedSource(url: url, name: name, apps: source.apps)
+            return FetchedSource(url: url, name: name, apps: source.apps,
+                                 contentHash: SourceCacheLogic.contentHash(data))
         } catch {
             throw FetchError.decodeFailed(error.localizedDescription)
         }
