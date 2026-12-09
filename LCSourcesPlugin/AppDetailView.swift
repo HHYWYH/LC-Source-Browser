@@ -67,6 +67,11 @@ struct AppDetailView: View {
                         .background(Color(.secondarySystemGroupedBackground),
                                     in: RoundedRectangle(cornerRadius: 16))
                     }
+                    if currentEntry.versionsDescending.count > 1 {
+                        section("版本历史") {
+                            versionHistory
+                        }
+                    }
                 }
                 .padding(16)
             }
@@ -74,6 +79,16 @@ struct AppDetailView: View {
             .navigationTitle(currentEntry.app.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        state.toggleFavorite(currentEntry)
+                    } label: {
+                        Image(systemName: currentEntry.isFavorite
+                              ? "star.fill" : "star")
+                            .foregroundStyle(currentEntry.isFavorite
+                                             ? Color.yellow : Color.secondary)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
@@ -254,6 +269,26 @@ struct AppDetailView: View {
             .buttonStyle(.plain)
             .disabled(currentEntry.downloadURL == nil || isDownloadingIPA)
 
+            if currentEntry.rawUpdateInfo != nil {
+                Button {
+                    if currentEntry.updateIgnored {
+                        state.unignoreUpdate(currentEntry)
+                    } else {
+                        state.ignoreUpdate(currentEntry)
+                    }
+                } label: {
+                    Label(currentEntry.updateIgnored
+                          ? "已忽略此版本，点此取消忽略" : "忽略此版本",
+                          systemImage: currentEntry.updateIgnored
+                              ? "bell" : "bell.slash")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+            }
+
             if currentEntry.downloadURL == nil {
                 Text("该源未提供此 App 的下载链接。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -356,6 +391,95 @@ struct AppDetailView: View {
         if let build = installed.buildVersion { text += " (\(build))" }
         if currentEntry.updateInfo != nil { text += "，有新版本可用" }
         return text
+    }
+
+    private var versionHistory: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(currentEntry.versionsDescending.enumerated()),
+                    id: \.offset) { index, version in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(versionText(version))
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                            if index == 0 {
+                                Text("最新")
+                                    .font(.caption2).fontWeight(.bold)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.accentColor, in: Capsule())
+                            }
+                            if isInstalledVersion(version) {
+                                Text("已安装")
+                                    .font(.caption2).fontWeight(.bold)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.secondary.opacity(0.15),
+                                                in: Capsule())
+                            }
+                        }
+                        Text(versionMeta(version))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if currentEntry.downloadURL(for: version) != nil {
+                        Button("安装") { install(version) }
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+                .padding(.vertical, 8)
+                if index < currentEntry.versionsDescending.count - 1 {
+                    Divider()
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func versionMeta(_ version: AppVersion) -> String {
+        var parts: [String] = []
+        if let date = version.date {
+            parts.append(date.formatted(date: .abbreviated, time: .omitted))
+        }
+        if let size = version.size {
+            parts.append(ByteCountFormatter.string(
+                fromByteCount: size, countStyle: .file))
+        }
+        if let minOS = version.minOSVersion, !minOS.isEmpty {
+            parts.append("iOS \(minOS)+")
+        }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    }
+
+    private func isInstalledVersion(_ version: AppVersion) -> Bool {
+        guard let installed = currentEntry.installed,
+              let installedVersion = installed.version,
+              VersionComparator.compare(installedVersion, version.version)
+                  == .orderedSame else { return false }
+        guard let build = version.buildVersion, !build.isEmpty,
+              let installedBuild = installed.buildVersion, !installedBuild.isEmpty
+        else { return true }
+        return VersionComparator.compareBuild(installedBuild, build) == .orderedSame
+    }
+
+    private func install(_ version: AppVersion) {
+        guard let downloadURL = currentEntry.downloadURL(for: version) else { return }
+        state.noteInstallLaunched(
+            bundleIdentifier: currentEntry.app.bundleIdentifier,
+            expectedVersion: version.version,
+            expectedBuildVersion: version.buildVersion,
+            exactVersionMatch: true)
+        InstallLauncher.launch(downloadURL: downloadURL) {
+            showInstallFailure = true
+        }
     }
 
     private func versionText(_ version: AppVersion) -> String {
