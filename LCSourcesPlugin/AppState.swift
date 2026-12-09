@@ -22,6 +22,9 @@ final class AppState: ObservableObject {
     @Published private(set) var scanLocations: [LiveContainerDiscovery.ScanLocation] = []
     @Published private(set) var errors: [String] = []
     @Published private(set) var isLoading = false
+    /// True while sources refresh from the network behind already
+    /// published (cached) entries; drives the subtle updating indicator.
+    @Published private(set) var isRefreshing = false
     @Published private(set) var homePath: String?
     @Published private(set) var hasManualFolder = LiveContainerDiscovery.hasFolderBookmark
     @Published private(set) var lastLoadedAt: Date?
@@ -121,12 +124,25 @@ final class AppState: ObservableObject {
 
     // MARK: Loading
 
-    func load() async {
+    /// Load sources cache-first, then refresh from the network.
+    ///
+    /// Cold entry used to wait for every source fetch (the slowest one
+    /// gated the whole list) with no cache at all. Now: discovery and
+    /// cache decoding run off the main actor, cached sources publish
+    /// immediately, and each network result republishes incrementally
+    /// in stable source order. `forceNetwork` (pull-to-refresh) skips
+    /// conditional revalidation.
+    func load(forceNetwork: Bool = false) async {
         guard !isLoading else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            isRefreshing = false
+        }
 
-        let discovery = LiveContainerDiscovery.discover()
+        let discovery = await Task.detached(priority: .userInitiated) {
+            LiveContainerDiscovery.discover()
+        }.value
         applyDiscovery(discovery, includeSourceCacheFlag: true)
 
         // LiveContainer's sources + manually added ones, de-duplicated.
@@ -145,49 +161,55 @@ final class AppState: ObservableObject {
             return
         }
 
-        // Fetch all sources concurrently, keep their original order.
-        typealias Outcome = (index: Int, result: Result<SourceService.FetchedSource, Error>)
-        let outcomes: [Outcome] = await withTaskGroup(of: Outcome.self) { group in
-            for (index, url) in urls.enumerated() {
-                group.addTask {
-                    do { return (index, .success(try await SourceService.fetch(url))) }
-                    catch { return (index, .failure(error)) }
-                }
-            }
-            var collected: [Outcome] = []
-            for await outcome in group { collected.append(outcome) }
-            return collected.sorted { $0.index < $1.index }
+        // Per-source slots keep the published list in source order no
+        // matter which fetch finishes first.
+        var slots: [SourceService.FetchedSource?] =
+            Array(repeating: nil, count: urls.count)
+        var slotErrors: [String?] = Array(repeating: nil, count: urls.count)
+
+        // Cache pass: publish whatever is on disk right away so entry
+        // is instant; the network refresh below replaces it in place.
+        let cached = await Task.detached(priority: .userInitiated) {
+            urls.map { SourceService.cachedSource(for: $0) }
+        }.value
+        for (index, fetched) in cached.enumerated() {
+            slots[index] = fetched
+        }
+        if slots.contains(where: { $0 != nil }) {
+            publish(slots: slots, slotErrors: slotErrors)
         }
 
-        // Same app may exist privately and shared; keep the newest copy so
-        // update detection never fires against a stale duplicate. Matching
-        // is by normalized (trimmed, lowercased) identifier over the
-        // primary id and all aliases.
-        let installedByID = InstalledAppMatching.index(installedApps)
-        var newEntries: [AppEntry] = []
-        var newErrors: [String] = []
-        var names: [String] = []
-        for outcome in outcomes {
-            switch outcome.result {
-            case .success(let fetched):
-                if !names.contains(fetched.name) { names.append(fetched.name) }
-                for (occurrence, app) in fetched.apps.enumerated()
-                where !app.bundleIdentifier.isEmpty {
-                    newEntries.append(AppEntry(
-                        app: app, sourceName: fetched.name, sourceURL: fetched.url,
-                        installed: InstalledAppMatching.match(
-                            sourceBundleIdentifier: app.bundleIdentifier,
-                            in: installedByID),
-                        occurrence: occurrence))
+        // Network pass, progressive: republish as each source lands
+        // instead of waiting for the slowest. A failure keeps any
+        // cached copy and only surfaces an error without one.
+        isRefreshing = true
+        typealias Outcome = (index: Int, result: Result<SourceService.FetchedSource, Error>)
+        await withTaskGroup(of: Outcome.self) { group in
+            for (index, url) in urls.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await SourceService.fetch(
+                            url, forceNetwork: forceNetwork)))
+                    } catch {
+                        return (index, .failure(error))
+                    }
                 }
-            case .failure(let error):
-                newErrors.append("\(urls[outcome.index].absoluteString)：\(error.localizedDescription)")
+            }
+            for await outcome in group {
+                switch outcome.result {
+                case .success(let fetched):
+                    slots[outcome.index] = fetched
+                    slotErrors[outcome.index] = nil
+                case .failure(let error):
+                    if slots[outcome.index] == nil {
+                        slotErrors[outcome.index] =
+                            "\(urls[outcome.index].absoluteString)：\(error.localizedDescription)"
+                    }
+                }
+                publish(slots: slots, slotErrors: slotErrors)
             }
         }
-        entries = newEntries
-        applyEntryPreferences()
-        sourceNames = names
-        errors = newErrors
+        isRefreshing = false
         lastLoadedAt = Date()
 
         await NotificationManager.notifyNewUpdates(
@@ -198,6 +220,34 @@ final class AppState: ObservableObject {
                     (name: entry.app.name, bundleID: entry.app.bundleIdentifier, info: $0)
                 }
             })
+    }
+
+    /// Rebuild published entries/names/errors from per-source slots, in
+    /// source order, matched against the current installed list.
+    private func publish(slots: [SourceService.FetchedSource?],
+                         slotErrors: [String?]) {
+        // Same app may exist privately and shared; keep the newest copy
+        // so update detection never fires against a stale duplicate.
+        // Matching is by normalized identifier over primary id + aliases.
+        let installedByID = InstalledAppMatching.index(installedApps)
+        var newEntries: [AppEntry] = []
+        var names: [String] = []
+        for fetched in slots.compactMap({ $0 }) {
+            if !names.contains(fetched.name) { names.append(fetched.name) }
+            for (occurrence, app) in fetched.apps.enumerated()
+            where !app.bundleIdentifier.isEmpty {
+                newEntries.append(AppEntry(
+                    app: app, sourceName: fetched.name, sourceURL: fetched.url,
+                    installed: InstalledAppMatching.match(
+                        sourceBundleIdentifier: app.bundleIdentifier,
+                        in: installedByID),
+                    occurrence: occurrence))
+            }
+        }
+        entries = newEntries
+        applyEntryPreferences()
+        sourceNames = names
+        errors = slotErrors.compactMap { $0 }
     }
 
     /// Foreground check: avoid refetching sources on every scene
@@ -243,9 +293,12 @@ final class AppState: ObservableObject {
     /// Updates installed state/diagnostics and re-matches entries, so an
     /// app LiveContainer just installed/updated drops out of the update
     /// list (and into 已安装） without a manual refresh.
-    func refreshInstalledOnly() {
-        applyDiscovery(LiveContainerDiscovery.discover(),
-                       includeSourceCacheFlag: false)
+    func refreshInstalledOnly() async {
+        // Filesystem scan off the main actor; publish back on main.
+        let discovery = await Task.detached(priority: .userInitiated) {
+            LiveContainerDiscovery.discover()
+        }.value
+        applyDiscovery(discovery, includeSourceCacheFlag: false)
         rematchEntries()
         clearPendingInstallIfSatisfied()
     }
@@ -270,7 +323,7 @@ final class AppState: ObservableObject {
     /// throttle), keep polling briefly if an install is pending, then do
     /// the throttled source refetch.
     func handleSceneBecameActive() async {
-        refreshInstalledOnly()
+        await refreshInstalledOnly()
         if pendingInstall != nil {
             startPendingPolling(delays: [2, 3, 5, 10])
         }
@@ -331,7 +384,7 @@ final class AppState: ObservableObject {
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
                 guard !Task.isCancelled, let self,
                       self.pendingInstall != nil else { return }
-                self.refreshInstalledOnly()
+                await self.refreshInstalledOnly()
                 if self.pendingInstall == nil { return }
             }
             // ~60s without completion: stop polling. Returning to the
