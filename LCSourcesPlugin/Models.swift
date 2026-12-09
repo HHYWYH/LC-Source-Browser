@@ -159,12 +159,98 @@ struct SourceApp: Decodable, Sendable {
 
 // MARK: - Installed apps
 
-struct InstalledApp: Sendable, Hashable {
+struct InstalledApp: Sendable, Hashable, Codable {
     var bundleIdentifier: String
+    /// Other identifiers this install may be known by: the original
+    /// LCOrignalBundleIdentifier, CFBundleIdentifier, and the bundle
+    /// folder-name stem. Sources do not always use the same one.
+    var bundleIDAliases: [String] = []
     var name: String
     var version: String?
     var buildVersion: String?
     var bundlePath: String
+
+    enum CodingKeys: String, CodingKey {
+        case bundleIdentifier, bundleIDAliases, name, version, buildVersion, bundlePath
+    }
+
+    init(bundleIdentifier: String, bundleIDAliases: [String] = [], name: String,
+         version: String?, buildVersion: String?, bundlePath: String) {
+        self.bundleIdentifier = bundleIdentifier
+        self.bundleIDAliases = bundleIDAliases
+        self.name = name
+        self.version = version
+        self.buildVersion = buildVersion
+        self.bundlePath = bundlePath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleIdentifier = try c.decode(String.self, forKey: .bundleIdentifier)
+        // Tolerate cache entries written before aliases existed.
+        bundleIDAliases = try c.decodeIfPresent([String].self, forKey: .bundleIDAliases) ?? []
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? bundleIdentifier
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        buildVersion = try c.decodeIfPresent(String.self, forKey: .buildVersion)
+        bundlePath = try c.decodeIfPresent(String.self, forKey: .bundlePath) ?? ""
+    }
+
+    /// Primary identifier plus aliases, trimmed and de-duplicated.
+    var allBundleIdentifiers: [String] {
+        var seen = Set<String>()
+        return ([bundleIdentifier] + bundleIDAliases).compactMap { raw in
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, seen.insert(BundleID.normalized(value)).inserted else {
+                return nil
+            }
+            return value
+        }
+    }
+}
+
+/// Bundle-id normalization and matching helpers (pure, unit-tested).
+enum BundleID {
+    static func normalized(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// LiveContainer names duplicate installs "<bundleId>_<timestamp>.app";
+    /// strip a trailing "_<digits>" so the folder stem can match the source.
+    static func folderStemAlias(_ stem: String) -> String {
+        var value = stem.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let underscore = value.lastIndex(of: "_") {
+            let suffix = value[value.index(after: underscore)...]
+            guard !suffix.isEmpty, suffix.allSatisfy(\.isNumber) else { break }
+            value = String(value[..<underscore])
+        }
+        return value
+    }
+}
+
+enum InstalledAppMatching {
+    /// Normalized identifier (primary + aliases) -> newest installed copy.
+    static func index(_ apps: [InstalledApp]) -> [String: InstalledApp] {
+        var result: [String: InstalledApp] = [:]
+        for app in apps {
+            for identifier in app.allBundleIdentifiers {
+                let key = BundleID.normalized(identifier)
+                if let existing = result[key] {
+                    if VersionComparator.compare(existing.version ?? "0",
+                                                 app.version ?? "0") == .orderedAscending {
+                        result[key] = app
+                    }
+                } else {
+                    result[key] = app
+                }
+            }
+        }
+        return result
+    }
+
+    static func match(sourceBundleIdentifier: String,
+                      in index: [String: InstalledApp]) -> InstalledApp? {
+        index[BundleID.normalized(sourceBundleIdentifier)]
+    }
 }
 
 // MARK: - Flattened list entry (one app from one source)
