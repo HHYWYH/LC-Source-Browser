@@ -1,0 +1,493 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.openURL) private var openURL
+    @State private var searchText = ""
+    @State private var selectedSource: String? // nil = all sources
+    @State private var selectedCategory: String? // nil = all categories
+    @State private var onlyUpdates = false
+    @State private var selectedEntry: AppEntry?
+    @State private var showingAddSource = false
+    @State private var showingFolderImporter = false
+    @State private var folderError: String?
+
+    /// Entries after search / source / only-updatable, before category.
+    /// Category chip counts are derived from this set so they always
+    /// reflect the other active filters.
+    private var baseEntries: [AppEntry] {
+        state.entries.filter { entry in
+            if onlyUpdates && entry.updateInfo == nil { return false }
+            if let selectedSource, entry.sourceName != selectedSource { return false }
+            if !searchText.isEmpty {
+                let query = searchText.lowercased()
+                let haystack = [entry.app.name, entry.app.developerName ?? "",
+                                entry.app.bundleIdentifier, entry.sourceName,
+                                entry.categoryName ?? "", entry.app.subtitle ?? ""]
+                    .joined(separator: " ").lowercased()
+                if !haystack.contains(query) { return false }
+            }
+            return true
+        }
+    }
+
+    private var categoryCounts: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in baseEntries {
+            if let category = entry.categoryName {
+                counts[category, default: 0] += 1
+            }
+        }
+        return counts
+            .map { (name: $0.key, count: $0.value) }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.name < $1.name
+            }
+    }
+
+    private var filteredEntries: [AppEntry] {
+        guard let selectedCategory else { return baseEntries }
+        return baseEntries.filter { $0.categoryName == selectedCategory }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                filterBar
+                if !categoryCounts.isEmpty {
+                    categoryChips
+                }
+                content
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("源浏览器")
+            .searchable(text: $searchText, prompt: "搜索 App、开发者或 Bundle ID")
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            showingAddSource = true
+                        } label: {
+                            Label("手动添加源 URL", systemImage: "link.badge.plus")
+                        }
+                        Button {
+                            showingFolderImporter = true
+                        } label: {
+                            Label("选择 LiveContainer 文件夹", systemImage: "folder")
+                        }
+                        if state.hasManualFolder {
+                            Button(role: .destructive) {
+                                Task { await state.clearManualFolder() }
+                            } label: {
+                                Label("清除已选文件夹", systemImage: "folder.badge.minus")
+                            }
+                        }
+                        if !state.manualSourceURLs.isEmpty {
+                            Divider()
+                            ForEach(state.manualSourceURLs, id: \.absoluteString) { url in
+                                Button(role: .destructive) {
+                                    Task { await state.removeManualSource(url) }
+                                } label: {
+                                    Label("移除手动源 \(url.host ?? url.absoluteString)",
+                                          systemImage: "trash")
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus.circle")
+                    }
+                    Button {
+                        Task { await state.load() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(state.isLoading)
+                }
+            }
+            .sheet(item: $selectedEntry) { entry in
+                AppDetailView(entry: entry)
+            }
+            .sheet(isPresented: $showingAddSource) {
+                AddSourceView { url in
+                    Task { await state.addManualSource(url) }
+                }
+            }
+            .fileImporter(isPresented: $showingFolderImporter,
+                          allowedContentTypes: [.folder]) { result in
+                switch result {
+                case .success(let url):
+                    Task {
+                        do { try await state.setManualFolder(url) }
+                        catch { folderError = error.localizedDescription }
+                    }
+                case .failure(let error):
+                    folderError = error.localizedDescription
+                }
+            }
+            .alert("选择文件夹失败", isPresented: Binding(
+                get: { folderError != nil },
+                set: { if !$0 { folderError = nil } }
+            )) {
+                Button("好", role: .cancel) { folderError = nil }
+            } message: {
+                Text(folderError ?? "")
+            }
+        }
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 12) {
+            Menu {
+                Button("全部源") { selectedSource = nil }
+                ForEach(state.sourceNames, id: \.self) { name in
+                    Button(name) { selectedSource = name }
+                }
+            } label: {
+                Label(selectedSource ?? "全部源", systemImage: "line.3.horizontal.decrease.circle")
+                    .lineLimit(1)
+            }
+            Spacer()
+            if !state.updates.isEmpty {
+                Text("\(state.updates.count) 个可更新")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Toggle("仅看可更新", isOn: $onlyUpdates)
+                .toggleStyle(.switch)
+                .fixedSize()
+        }
+        .font(.subheadline)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
+    private var categoryChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                categoryChip(title: "全部", count: baseEntries.count,
+                             isSelected: selectedCategory == nil) {
+                    selectedCategory = nil
+                }
+                ForEach(categoryCounts, id: \.name) { item in
+                    categoryChip(title: item.name, count: item.count,
+                                 isSelected: selectedCategory == item.name) {
+                        selectedCategory = item.name
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func categoryChip(title: String, count: Int, isSelected: Bool,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("\(title) (\(count))")
+                .font(.subheadline)
+                .fontWeight(isSelected ? .semibold : .regular)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(isSelected ? Color.accentColor
+                                       : Color.secondary.opacity(0.12),
+                            in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if state.isLoading && state.entries.isEmpty {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("正在读取源…").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if state.sourceURLs.isEmpty {
+            emptyState(
+                icon: "tray",
+                title: "没有找到源",
+                message: state.homePath == nil
+                    ? "未检测到 LiveContainer 环境（LC_HOME_PATH）。请在 LiveContainer 里运行本 App，或手动选择 LiveContainer 的 Documents 文件夹 / 添加源 URL。"
+                    : "LiveContainer 里还没有添加源，或未能读取到源列表。可以手动选择文件夹或添加源 URL。")
+        } else if filteredEntries.isEmpty {
+            emptyState(
+                icon: "magnifyingglass",
+                title: onlyUpdates ? "没有可更新的 App" : "没有符合条件的 App",
+                message: state.errors.isEmpty
+                    ? "试试调整搜索或筛选条件。"
+                    : "部分源读取失败：\n" + state.errors.joined(separator: "\n"))
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    ForEach(filteredEntries) { entry in
+                        AppCard(entry: entry,
+                                onOpen: { selectedEntry = entry },
+                                onInstall: { install(entry) })
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .refreshable { await state.load() }
+            .overlay(alignment: .bottom) {
+                if !state.errors.isEmpty {
+                    Text("\(state.errors.count) 个源读取失败，下拉可重试")
+                        .font(.caption)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+    }
+
+    /// Card install button: install/update jumps straight to LiveContainer;
+    /// an up-to-date installed app (or one without a download link) opens
+    /// the detail sheet instead.
+    private func install(_ entry: AppEntry) {
+        if entry.isInstalled && entry.updateInfo == nil {
+            selectedEntry = entry
+        } else if let link = entry.installDeepLink {
+            openURL(link)
+        } else {
+            selectedEntry = entry
+        }
+    }
+
+    private func emptyState(icon: String, title: String, message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon).font(.largeTitle).foregroundStyle(.secondary)
+            Text(title).font(.headline)
+            Text(message)
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack {
+                Button("选择文件夹") { showingFolderImporter = true }
+                Button("添加源 URL") { showingAddSource = true }
+                Button("重试") { Task { await state.load() } }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct AppCard: View {
+    let entry: AppEntry
+    var onOpen: () -> Void
+    var onInstall: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                AppIcon(url: entry.iconURL, size: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.app.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if let developer = entry.app.developerName, !developer.isEmpty {
+                        Text(developer)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let version = entry.latestVersion?.version {
+                    Text("v\(version)")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                }
+            }
+
+            if let description = entry.shortDescription {
+                Text(description)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let update = entry.updateInfo {
+                Label("可更新 \(update.installedVersion) → \(update.latestVersion)",
+                      systemImage: "arrow.up.circle.fill")
+                    .font(.caption)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.orange.opacity(0.15), in: Capsule())
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                metaLine
+                Spacer(minLength: 8)
+                installButton
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBackground)
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+        .onTapGesture { onOpen() }
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 20)
+            .fill(Color(.secondarySystemGroupedBackground))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20)
+                    .fill(LinearGradient(
+                        colors: [tintColor.opacity(0.07), Color.clear],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 2)
+    }
+
+    private var tintColor: Color {
+        entry.updateInfo != nil ? .orange : .accentColor
+    }
+
+    private var metaLine: some View {
+        HStack(spacing: 4) {
+            if let category = entry.categoryName {
+                Text(category)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+            }
+            if !metaParts.isEmpty {
+                Text((entry.categoryName == nil ? "" : "· ")
+                     + metaParts.joined(separator: " · "))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+    }
+
+    private var metaParts: [String] {
+        var parts: [String] = []
+        if let minOS = entry.latestVersion?.minOSVersion, !minOS.isEmpty {
+            parts.append("iOS \(minOS)+")
+        }
+        if let size = entry.formattedSize { parts.append(size) }
+        if let date = entry.formattedDate { parts.append(date) }
+        parts.append(entry.sourceName)
+        return parts
+    }
+
+    private var installButton: some View {
+        Button(action: onInstall) {
+            Text(installButtonTitle)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(installButtonForeground)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(installButtonBackground, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var installButtonTitle: String {
+        if entry.updateInfo != nil { return "更新" }
+        if entry.isInstalled { return "已安装" }
+        return entry.downloadURL == nil ? "详情" : "+ 安装"
+    }
+
+    private var installButtonBackground: Color {
+        if entry.updateInfo != nil { return Color.orange.opacity(0.18) }
+        if entry.isInstalled { return Color.secondary.opacity(0.12) }
+        return Color.accentColor.opacity(0.14)
+    }
+
+    private var installButtonForeground: Color {
+        if entry.updateInfo != nil { return .orange }
+        if entry.isInstalled { return .secondary }
+        return .accentColor
+    }
+}
+
+struct AppIcon: View {
+    let url: URL?
+    var size: CGFloat = 48
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().scaledToFill()
+            default:
+                ZStack {
+                    Color.secondary.opacity(0.15)
+                    Image(systemName: "app")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.22)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+}
+
+struct AddSourceView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    var onAdd: (URL) -> Void
+
+    private var parsedURL: URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              url.scheme == "http" || url.scheme == "https" else { return nil }
+        return url
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("源 URL") {
+                    TextField("https://example.com/source.json", text: $text)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Section {
+                    Text("手动添加的源会与 LiveContainer 中已添加的源合并显示。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("添加源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") {
+                        if let parsedURL { onAdd(parsedURL) }
+                        dismiss()
+                    }
+                    .disabled(parsedURL == nil)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
