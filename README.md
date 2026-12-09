@@ -1,0 +1,100 @@
+# 源浏览器（LCSourcesPlugin）
+
+一个装进 [LiveContainer](https://github.com/khanhduytran0/LiveContainer) 里运行的原生 iOS SwiftUI App（iOS 16+），用来浏览 LiveContainer 已添加源中的全部 App：
+
+- 列表以卡片展示所有源的全部 App：大图标、名称、开发者、版本胶囊、简介、分类/最低系统/大小/更新日期元信息，以及随状态变化的「+ 安装 / 更新 / 已安装」按钮（安装与更新直接跳回 LiveContainer，已安装则打开详情）；支持搜索、按源筛选、分类筛选 chips（带数量）、「仅看可更新」开关、下拉刷新，深色模式自适应。
+- 点击任意 App 弹出详情：大图标、开发者、副标题、分类/版本/最低系统/大小/更新日期信息胶囊、安装与复制链接按钮；截图横滑轮播在简介之前，点截图可全屏左右滑动查看；另有版本/构建号、发布日期、Bundle ID、已安装状态与版本对比。
+- 已安装程序的更新提醒：与源中最高版本对比，可更新的在列表里显示「可更新 旧 → 新」徽标；新发现的更新会发本地通知（同一 App 同一新版本只提醒一次）。
+
+## 为什么是 App，而不是 tweak 插件
+
+LiveContainer 的 tweak（dylib）只会注入到 guest App 的进程里，无法给 LiveContainer 宿主本身增加界面。所以本工程做成一个普通的 guest App，装进 LiveContainer 后在里面运行，通过 LiveContainer 暴露给 guest 的环境读取宿主数据。
+
+## 原理
+
+guest App 运行时，LiveContainer 会设置环境变量 `LC_HOME_PATH`，指向 LiveContainer 原始的 HOME 目录。本 App 启动时：
+
+1. 扫描 `$LC_HOME_PATH/Library/Preferences/*.plist`，找到含 `LCAltStoreSourceURLs` 键的 plist，读出已添加源的 URL 列表（AltStore 风格 JSON 源）。
+2. 扫描 `$LC_HOME_PATH/Documents/Applications/*.app/`，读每个 bundle 的 `Info.plist`（`CFBundleIdentifier` / `CFBundleShortVersionString` / `CFBundleVersion`）得到已安装列表；若存在 `LCAppInfo.plist` 且其中的 `LCOrignalBundleIdentifier`（注意原拼写）非空，优先用它作为 Bundle ID，因为 LiveContainer 可能改写过 bundle id。
+3. 并发拉取每个源的 JSON（也支持 LiveContainer 里以本地文件路径添加的源），解析 `apps[]`（兼容 `versions[]` 数组与 legacy 顶层 `version`/`downloadURL` 字段、`releaseDate`/`date`/`versionDate` 日期字段、截图字符串数组/对象数组/`{"iphone":[…],"ipad":[…]}` 设备分组格式、相对 URL 按源 URL 解析）。共享 App（存放在 App Group 的 `LiveContainer/Applications` 等目录）也会一并扫描，与私有目录去重合并，同一 App 多份时以版本最高的一份判定更新。
+4. 按 Bundle ID 把源中 App 与已安装 App 匹配，取源中最高版本（版本比较：去 `v` 前缀、按 `.`/`-`/`_` 分段、数字段数值比较；版本相同再比 buildVersion）判定是否可更新。
+5. 安装/更新通过深链 `livecontainer://install?url=<percent-encoded downloadURL>` 交回 LiveContainer 处理。
+
+## 构建
+
+本工程用 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 管理，仓库里只有 `project.yml` 和源码，没有 `.xcodeproj`。
+
+### 方式一：GitHub Actions 出未签名 IPA（推荐，无需 Mac）
+
+把本目录推到 GitHub 仓库，`.github/workflows/build-ipa.yml` 会在 macOS runner 上：
+
+1. `brew install xcodegen` 并 `xcodegen generate` 生成工程；
+2. `xcodebuild -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO` 构建；
+3. 把 `.app` 打进 `Payload/` 生成未签名 `LCSourcesPlugin.ipa` 并作为 artifact 上传。
+
+在 Actions 运行结果里下载 `LCSourcesPlugin-ipa` 即可。也可以在 Actions 页面手动 `workflow_dispatch` 触发。
+
+### 方式二：本地 Mac
+
+```bash
+brew install xcodegen
+xcodegen generate
+open LCSourcesPlugin.xcodeproj   # 或 xcodebuild 构建 / 跑 LCSourcesPluginTests
+```
+
+Bundle ID 为 `com.jhon.lcsourcesplugin`，显示名「源浏览器」。
+
+## 装进 LiveContainer
+
+1. 拿到未签名 IPA 后，在 iPhone 上用 LiveContainer 打开/导入它（文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入）。
+2. 在 LiveContainer 里点开「源浏览器」运行。首次启动会请求通知权限（用于更新提醒），建议允许。
+3. App 会自动读取 LiveContainer 已添加的源和已安装 App，下拉即可刷新。
+
+## 首次使用与兜底
+
+如果自动读取不到源或已安装列表（例如不在 LiveContainer 里运行、或 LC 版本改变了目录结构）：
+
+- 点右上角「+」→「选择 LiveContainer 文件夹」，手动选 LiveContainer 的 Documents 文件夹（或直接选 `Applications` 文件夹、或 HOME 目录均可，App 会自动定位 `Applications`）。选择会以 security-scoped bookmark 持久化，下次启动自动恢复。
+- 点右上角「+」→「手动添加源 URL」，粘贴任意 AltStore 风格源 JSON 的 URL。手动源与 LiveContainer 的源合并去重显示，可在同一菜单里移除。
+
+仓库附带 `sample-source.json` 示例源（一个 `versions[]` 格式 App + 一个 legacy 格式 App），可托管后手动添加验证解析。
+
+## 更新提醒机制与限制
+
+- 检查时机：App 启动、回到前台（距上次加载超过 60 秒）、下拉刷新、手动点刷新时都会重新拉源并比对。
+- 本地通知：新发现可更新时通过 `UNUserNotificationCenter` 发通知；已提醒过的 `bundleId + 新版本 + 构建号` 记录在 UserDefaults 中，不会重复提醒。
+- 后台检查：已注册 `BGAppRefreshTask`（标识符 `com.jhon.lcsourcesplugin.refresh`，Info.plist 已声明 `BGTaskSchedulerPermittedIdentifiers` 与 `fetch`/`processing` 后台模式），约每 4 小时尝试一次。**但 guest App 在 LiveContainer 里的后台刷新受系统与宿主限制，触发时机不可靠，前台打开检查才是最可靠的提醒方式。**
+
+## 已知限制
+
+- 共享 App 目录已自动扫描（`group.com.kdt.livecontainer` 与 `group.com.SideStore.SideStore` 两个 App Group）；若你的 LiveContainer 使用了其他 App Group 或外部目录，自动扫描可能不全，请用手动选择文件夹兜底。
+- 源 JSON 中没有 `downloadURL` 的 App 无法安装，只能查看介绍。
+- 更新判定依赖源与已安装包的 Bundle ID 一致；被改过 Bundle ID 且 `LCAppInfo.plist` 缺失的 App 可能匹配不上。
+- 本 App 只做信息展示与跳转安装，不负责签名、注入或下载管理，这些仍由 LiveContainer 完成。
+
+## 工程结构
+
+```
+project.yml                     XcodeGen 工程定义
+LCSourcesPlugin/
+  LCSourcesPluginApp.swift      @main 入口、后台任务注册、通知代理
+  ContentView.swift             列表 / 搜索 / 筛选 / 添加源 / 选文件夹
+  AppDetailView.swift           详情 sheet（信息胶囊、截图轮播/全屏查看、简介、安装深链）
+  AppState.swift                ViewModel：合并源、拉取、更新判定、通知
+  Models.swift                  AltStore 源模型与容错解码
+  VersionComparator.swift       版本比较
+  LiveContainerDiscovery.swift  LC_HOME_PATH / 源 URL / 已安装扫描、bookmark
+  SourceService.swift           源 JSON 拉取
+  NotificationManager.swift     更新本地通知（去重）
+  Info.plist                    显示名、后台模式、BGTask 标识符
+LCSourcesPluginTests/           单元测试（版本比较、源解码、更新判定）
+sample-source.json              示例源
+scripts/validate.py             离线校验（示例源、project.yml、版本比较镜像用例）
+.github/workflows/build-ipa.yml GitHub Actions 构建未签名 IPA
+```
+
+离线校验（无需 Xcode）：
+
+```bash
+python3 scripts/validate.py
+```
