@@ -407,3 +407,54 @@ final class SortingFavoritesIgnoreTests: XCTestCase {
         XCTAssertTrue(pending.isSatisfied(by: exact))
     }
 }
+
+final class SelfUpdateLogicTests: XCTestCase {
+    func testVersionFromTag() {
+        XCTAssertEqual(SelfUpdateLogic.version(fromTag: "v1.11"), "1.11")
+        XCTAssertEqual(SelfUpdateLogic.version(fromTag: "V1.11.1 "), "1.11.1")
+        XCTAssertEqual(SelfUpdateLogic.version(fromTag: "1.11"), "1.11")
+        XCTAssertNil(SelfUpdateLogic.version(fromTag: "  "))
+    }
+
+    func testShouldPromptNewerOlderEqual() {
+        XCTAssertTrue(SelfUpdateLogic.shouldPrompt(
+            latest: "1.11", current: "1.10",
+            ignoredVersion: nil, shownThisSession: []))
+        XCTAssertFalse(SelfUpdateLogic.shouldPrompt(
+            latest: "1.10", current: "1.10",
+            ignoredVersion: nil, shownThisSession: []))
+        XCTAssertFalse(SelfUpdateLogic.shouldPrompt(
+            latest: "1.9", current: "1.10",
+            ignoredVersion: nil, shownThisSession: []))
+    }
+
+    func testShouldPromptIgnoredAndShown() {
+        XCTAssertFalse(SelfUpdateLogic.shouldPrompt(
+            latest: "1.11", current: "1.10",
+            ignoredVersion: "1.11", shownThisSession: []))
+        // Ignoring an older version does not suppress a newer one.
+        XCTAssertTrue(SelfUpdateLogic.shouldPrompt(
+            latest: "1.12", current: "1.10",
+            ignoredVersion: "1.11", shownThisSession: []))
+        XCTAssertFalse(SelfUpdateLogic.shouldPrompt(
+            latest: "1.11", current: "1.10",
+            ignoredVersion: nil, shownThisSession: ["1.11"]))
+    }
+
+    func testThrottle() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertFalse(SelfUpdateLogic.isThrottled(lastCheck: nil, now: now))
+        XCTAssertTrue(SelfUpdateLogic.isThrottled(
+            lastCheck: now.addingTimeInterval(-3600), now: now))
+        XCTAssertFalse(SelfUpdateLogic.isThrottled(
+            lastCheck: now.addingTimeInterval(-7 * 3600), now: now))
+    }
+
+    func testNotesExcerpt() {
+        XCTAssertEqual(
+            SelfUpdateLogic.notesExcerpt(from: "## 更新\n- 修复问题\n\n- 新功能"),
+            "更新\n修复问题\n新功能")
+        XCTAssertNil(SelfUpdateLogic.notesExcerpt(from: nil))
+        XCTAssertNil(SelfUpdateLogic.notesExcerpt(from: "  \n"))
+    }
+}
