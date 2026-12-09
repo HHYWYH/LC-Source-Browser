@@ -4,8 +4,8 @@ import UIKit
 struct AppDetailView: View {
     let entry: AppEntry
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @State private var copied = false
+    @State private var showInstallFailure = false
     @State private var screenshotSelection: ScreenshotSelection?
 
     var body: some View {
@@ -71,6 +71,17 @@ struct AppDetailView: View {
             .fullScreenCover(item: $screenshotSelection) { selection in
                 ScreenshotViewer(urls: entry.screenshotURLs,
                                  initialIndex: selection.id)
+            }
+            .alert("无法调起安装", isPresented: $showInstallFailure) {
+                Button("复制下载链接") {
+                    if let downloadURL = entry.downloadURL {
+                        UIPasteboard.general.string = downloadURL.absoluteString
+                        copied = true
+                    }
+                }
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("没有 LiveContainer 实例响应安装请求。本 App 运行在 LiveContainer 内，安装需要调起另一个实例（默认 LiveContainer2），请确认已启用多任务/第二个 LiveContainer，或在列表页右上角菜单里调整「安装调起方式」。也可以复制下载链接后手动在 LiveContainer 中安装。")
             }
         }
     }
@@ -151,7 +162,11 @@ struct AppDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button {
-                    if let link = entry.installDeepLink { openURL(link) }
+                    if let downloadURL = entry.downloadURL {
+                        InstallLauncher.launch(downloadURL: downloadURL) {
+                            showInstallFailure = true
+                        }
+                    }
                 } label: {
                     Label(primaryButtonTitle, systemImage: "arrow.down.app")
                         .font(.subheadline)
