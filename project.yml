@@ -1,4 +1,4 @@
-# v1.10: post-install auto-refresh, sorting, favorites, ignore-version, version history
+# v1.11: self-update check via GitHub Releases
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.10"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "1.11"
+    CURRENT_PROJECT_VERSION: "12"
 targets:
   LCSourcesPlugin:
     type: application
