@@ -53,17 +53,29 @@ struct ContentView: View {
 
     /// Sentinel selection for the leading "已安装" chip (not a real category).
     private static let installedCategory = "__installed__"
+    private static let favoritesCategory = "__favorites__"
 
     private var installedCount: Int {
         baseEntries.filter(\.isInstalled).count
     }
 
+    private var favoritesCount: Int {
+        baseEntries.filter(\.isFavorite).count
+    }
+
     private var filteredEntries: [AppEntry] {
-        guard let selectedCategory else { return baseEntries }
-        if selectedCategory == Self.installedCategory {
-            return baseEntries.filter(\.isInstalled)
+        let filtered: [AppEntry]
+        switch selectedCategory {
+        case nil:
+            filtered = baseEntries
+        case Self.installedCategory:
+            filtered = baseEntries.filter(\.isInstalled)
+        case Self.favoritesCategory:
+            filtered = baseEntries.filter(\.isFavorite)
+        default:
+            filtered = baseEntries.filter { $0.categoryName == selectedCategory }
         }
-        return baseEntries.filter { $0.categoryName == selectedCategory }
+        return EntrySorting.sorted(filtered, order: state.sortOrder)
     }
 
     var body: some View {
@@ -219,6 +231,22 @@ struct ContentView: View {
                 Label(selectedSource ?? "全部源", systemImage: "line.3.horizontal.decrease.circle")
                     .lineLimit(1)
             }
+            Menu {
+                ForEach(EntrySortOrder.allCases, id: \.self) { order in
+                    Button {
+                        state.setSortOrder(order)
+                    } label: {
+                        if state.sortOrder == order {
+                            Label(order.title, systemImage: "checkmark")
+                        } else {
+                            Text(order.title)
+                        }
+                    }
+                }
+            } label: {
+                Label(state.sortOrder.title, systemImage: "arrow.up.arrow.down")
+                    .lineLimit(1)
+            }
             Spacer()
             if !state.updates.isEmpty {
                 Text("\(state.updates.count) 个可更新")
@@ -239,6 +267,10 @@ struct ContentView: View {
                 categoryChip(title: "已安装", count: installedCount,
                              isSelected: selectedCategory == Self.installedCategory) {
                     selectedCategory = Self.installedCategory
+                }
+                categoryChip(title: "收藏", count: favoritesCount,
+                             isSelected: selectedCategory == Self.favoritesCategory) {
+                    selectedCategory = Self.favoritesCategory
                 }
                 categoryChip(title: "全部", count: baseEntries.count,
                              isSelected: selectedCategory == nil) {
@@ -301,6 +333,32 @@ struct ContentView: View {
                         AppCard(entry: entry,
                                 onOpen: { selectedEntry = entry },
                                 onInstall: { install(entry) })
+                            .contextMenu {
+                                Button {
+                                    state.toggleFavorite(entry)
+                                } label: {
+                                    Label(entry.isFavorite ? "取消收藏" : "收藏",
+                                          systemImage: entry.isFavorite
+                                              ? "star.slash" : "star")
+                                }
+                                if entry.rawUpdateInfo != nil {
+                                    if entry.updateIgnored {
+                                        Button {
+                                            state.unignoreUpdate(entry)
+                                        } label: {
+                                            Label("取消忽略此版本",
+                                                  systemImage: "bell")
+                                        }
+                                    } else {
+                                        Button {
+                                            state.ignoreUpdate(entry)
+                                        } label: {
+                                            Label("忽略此版本",
+                                                  systemImage: "bell.slash")
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -367,9 +425,25 @@ struct AppCard: View {
             HStack(alignment: .top, spacing: 12) {
                 AppIcon(url: entry.iconURL, size: 64)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.app.name)
-                        .font(.headline)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(entry.app.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        if entry.isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.caption)
+                                .foregroundStyle(.yellow)
+                        }
+                        if entry.isNewRelease() {
+                            Text("新")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.red, in: Capsule())
+                        }
+                    }
                     if let developer = entry.app.developerName, !developer.isEmpty {
                         Text(developer)
                             .font(.subheadline)
@@ -397,7 +471,15 @@ struct AppCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if let update = entry.updateInfo {
+            if entry.updateIgnored, let update = entry.rawUpdateInfo {
+                Label("已忽略 \(update.latestVersion) 更新",
+                      systemImage: "bell.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+            } else if let update = entry.updateInfo {
                 Label("可更新 \(update.installedVersion) → \(update.latestVersion)",
                       systemImage: "arrow.up.circle.fill")
                     .font(.caption)
