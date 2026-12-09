@@ -17,69 +17,65 @@ struct ContentView: View {
     @State private var showingFolderImporter = false
     @State private var folderError: String?
 
-    /// Entries after search / source / only-updatable, before category.
-    /// Category chip counts are derived from this set so they always
-    /// reflect the other active filters.
-    private var baseEntries: [AppEntry] {
-        state.entries.filter { entry in
-            if onlyUpdates && entry.updateInfo == nil { return false }
-            if let selectedSource, entry.sourceName != selectedSource { return false }
-            if !searchText.isEmpty {
-                let query = searchText.lowercased()
-                let haystack = [entry.app.name, entry.app.developerName ?? "",
-                                entry.app.bundleIdentifier, entry.sourceName,
-                                entry.categoryName ?? "", entry.app.subtitle ?? ""]
-                    .joined(separator: " ").lowercased()
-                if !haystack.contains(query) { return false }
-            }
-            return true
-        }
+    /// Sentinel selection for the leading "已安装" chip (not a real category).
+    private static let installedCategory = "__installed__"
+    private static let favoritesCategory = "__favorites__"
+
+    /// Everything the list UI needs, derived in ONE pass over entries.
+    /// Previously baseEntries/categoryCounts/installedCount/
+    /// favoritesCount/filteredEntries each re-filtered the whole list
+    /// (and rebuilt search haystacks) on every body evaluation, which
+    /// froze scrolling while sources refreshed.
+    private struct Derived {
+        var baseCount = 0
+        var installedCount = 0
+        var favoritesCount = 0
+        var categoryCounts: [(name: String, count: Int)] = []
+        var filtered: [AppEntry] = []
     }
 
-    private var categoryCounts: [(name: String, count: Int)] {
+    private func derive() -> Derived {
+        var derived = Derived()
         var counts: [String: Int] = [:]
-        for entry in baseEntries {
+        var base: [AppEntry] = []
+        base.reserveCapacity(state.entries.count)
+        let query = searchText.lowercased()
+        for entry in state.entries {
+            if onlyUpdates && entry.updateInfo == nil { continue }
+            if let selectedSource, entry.sourceName != selectedSource { continue }
+            if !query.isEmpty && !entry.searchHaystack.contains(query) { continue }
+            base.append(entry)
+            if entry.isInstalled { derived.installedCount += 1 }
+            if entry.isFavorite { derived.favoritesCount += 1 }
             if let category = entry.categoryName {
                 counts[category, default: 0] += 1
             }
         }
-        return counts
+        derived.baseCount = base.count
+        derived.categoryCounts = counts
             .map { (name: $0.key, count: $0.value) }
             .sorted {
                 if $0.count != $1.count { return $0.count > $1.count }
                 return $0.name < $1.name
             }
-    }
-
-    /// Sentinel selection for the leading "已安装" chip (not a real category).
-    private static let installedCategory = "__installed__"
-    private static let favoritesCategory = "__favorites__"
-
-    private var installedCount: Int {
-        baseEntries.filter(\.isInstalled).count
-    }
-
-    private var favoritesCount: Int {
-        baseEntries.filter(\.isFavorite).count
-    }
-
-    private var filteredEntries: [AppEntry] {
         let filtered: [AppEntry]
         switch selectedCategory {
         case nil:
-            filtered = baseEntries
+            filtered = base
         case Self.installedCategory:
-            filtered = baseEntries.filter(\.isInstalled)
+            filtered = base.filter(\.isInstalled)
         case Self.favoritesCategory:
-            filtered = baseEntries.filter(\.isFavorite)
+            filtered = base.filter(\.isFavorite)
         default:
-            filtered = baseEntries.filter { $0.categoryName == selectedCategory }
+            filtered = base.filter { $0.categoryName == selectedCategory }
         }
-        return EntrySorting.sorted(filtered, order: state.sortOrder)
+        derived.filtered = EntrySorting.sorted(filtered, order: state.sortOrder)
+        return derived
     }
 
     var body: some View {
-        NavigationStack {
+        let derived = derive()
+        return NavigationStack {
             VStack(spacing: 0) {
                 filterBar
                 if state.isRefreshing && !state.entries.isEmpty {
@@ -109,10 +105,10 @@ struct ContentView: View {
                         .padding(.horizontal)
                         .padding(.bottom, 4)
                 }
-                if !baseEntries.isEmpty {
-                    categoryChips
+                if derived.baseCount > 0 {
+                    categoryChips(derived)
                 }
-                content
+                content(derived)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("源浏览器")
@@ -311,8 +307,8 @@ struct ContentView: View {
                     .lineLimit(1)
             }
             Spacer()
-            if !state.updates.isEmpty {
-                Text("\(state.updates.count) 个可更新")
+            if state.updateCount > 0 {
+                Text("\(state.updateCount) 个可更新")
                     .font(.caption).foregroundStyle(.orange)
             }
             Toggle("仅看可更新", isOn: $onlyUpdates)
@@ -324,22 +320,22 @@ struct ContentView: View {
         .padding(.vertical, 8)
     }
 
-    private var categoryChips: some View {
+    private func categoryChips(_ derived: Derived) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                categoryChip(title: "已安装", count: installedCount,
+                categoryChip(title: "已安装", count: derived.installedCount,
                              isSelected: selectedCategory == Self.installedCategory) {
                     selectedCategory = Self.installedCategory
                 }
-                categoryChip(title: "收藏", count: favoritesCount,
+                categoryChip(title: "收藏", count: derived.favoritesCount,
                              isSelected: selectedCategory == Self.favoritesCategory) {
                     selectedCategory = Self.favoritesCategory
                 }
-                categoryChip(title: "全部", count: baseEntries.count,
+                categoryChip(title: "全部", count: derived.baseCount,
                              isSelected: selectedCategory == nil) {
                     selectedCategory = nil
                 }
-                ForEach(categoryCounts, id: \.name) { item in
+                ForEach(derived.categoryCounts, id: \.name) { item in
                     categoryChip(title: item.name, count: item.count,
                                  isSelected: selectedCategory == item.name) {
                         selectedCategory = item.name
@@ -368,7 +364,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(_ derived: Derived) -> some View {
         if state.isLoading && state.entries.isEmpty {
             VStack(spacing: 12) {
                 ProgressView()
@@ -382,7 +378,7 @@ struct ContentView: View {
                 message: state.homePath == nil
                     ? "未检测到 LiveContainer 环境（LC_HOME_PATH）。请在 LiveContainer 里运行本 App，或手动选择 LiveContainer 的 Documents 文件夹 / 添加源 URL。"
                     : "LiveContainer 里还没有添加源，或未能读取到源列表。若在副 LiveContainer（灰色图标）中打开，副实例无法直接读取主 LiveContainer 的源列表：请先在主 LiveContainer 中打开一次本 App 同步源列表，之后副实例即可显示；或手动选择文件夹 / 添加源 URL。")
-        } else if filteredEntries.isEmpty {
+        } else if derived.filtered.isEmpty {
             emptyState(
                 icon: "magnifyingglass",
                 title: onlyUpdates ? "没有可更新的 App" : "没有符合条件的 App",
@@ -392,10 +388,11 @@ struct ContentView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    ForEach(filteredEntries) { entry in
+                    ForEach(derived.filtered) { entry in
                         AppCard(entry: entry,
                                 onOpen: { selectedEntry = entry },
                                 onInstall: { install(entry) })
+                            .equatable()
                             .contextMenu {
                                 Button {
                                     state.toggleFavorite(entry)
@@ -478,10 +475,16 @@ struct ContentView: View {
     }
 }
 
-struct AppCard: View {
+struct AppCard: View, Equatable {
     let entry: AppEntry
     var onOpen: () -> Void
     var onInstall: () -> Void
+
+    /// Closures capture the same entry, so entry equality decides:
+    /// unchanged cards skip re-rendering during refresh/scroll.
+    static func == (lhs: AppCard, rhs: AppCard) -> Bool {
+        lhs.entry == rhs.entry
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -497,7 +500,7 @@ struct AppCard: View {
                                 .font(.caption)
                                 .foregroundStyle(.yellow)
                         }
-                        if entry.isNewRelease() {
+                        if entry.showsNewBadge {
                             Text("新")
                                 .font(.caption2)
                                 .fontWeight(.bold)
@@ -592,26 +595,15 @@ struct AppCard: View {
                 Text(category)
                     .fontWeight(.semibold)
                     .foregroundStyle(Color.accentColor)
-            }
-            if !metaParts.isEmpty {
-                Text((entry.categoryName == nil ? "" : "· ")
-                     + metaParts.joined(separator: " · "))
+                Text("· " + entry.metaText)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(entry.metaText)
                     .foregroundStyle(.secondary)
             }
         }
         .font(.caption)
         .lineLimit(1)
-    }
-
-    private var metaParts: [String] {
-        var parts: [String] = []
-        if let minOS = entry.latestVersion?.minOSVersion, !minOS.isEmpty {
-            parts.append("iOS \(minOS)+")
-        }
-        if let size = entry.formattedSize { parts.append(size) }
-        if let date = entry.formattedDate { parts.append(date) }
-        parts.append(entry.sourceName)
-        return parts
     }
 
     private var installButton: some View {
