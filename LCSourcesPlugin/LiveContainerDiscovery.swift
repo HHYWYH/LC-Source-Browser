@@ -1,4 +1,5 @@
 import Foundation
+import ObjectiveC
 
 /// Reads what LiveContainer already knows, from inside a guest app:
 /// - `LC_HOME_PATH` env var points at LiveContainer's original HOME.
@@ -10,8 +11,15 @@ enum LiveContainerDiscovery {
     static let manualSourceURLsKey = "ManualSourceURLs"
     static let folderBookmarkKey = "LiveContainerFolderBookmark"
     static let cachedSourceURLsKey = "CachedSourceURLs"
+    static let cachedInstalledAppsKey = "CachedInstalledApps"
     static let appGroupIDs = ["group.com.kdt.livecontainer",
                               "group.com.SideStore.SideStore"]
+
+    struct ScanLocation: Sendable, Hashable {
+        var path: String
+        var count: Int
+        var exists: Bool
+    }
 
     struct Result: Sendable {
         var homePath: String?
@@ -21,6 +29,18 @@ enum LiveContainerDiscovery {
         /// preferences do not contain the primary's source list).
         var sourceURLsFromCache = false
         var installedApps: [InstalledApp] = []
+        /// True when part of `installedApps` came from the cross-instance
+        /// cache (e.g. LC2 cannot see the primary's private apps).
+        var installedAppsFromCache = false
+        /// How many installed apps were found by live scanning this run.
+        var scannedInstalledCount = 0
+        /// How many extra installed apps the cache contributed.
+        var cachedInstalledCount = 0
+        /// Real app-group container path resolved via LCSharedUtils, if any.
+        var appGroupPath: String?
+        /// Every directory scanned for installed apps, with hit counts,
+        /// for the diagnostics sheet.
+        var scanLocations: [ScanLocation] = []
         var usedManualFolder = false
     }
 
@@ -29,28 +49,85 @@ enum LiveContainerDiscovery {
         return (value?.isEmpty == false) ? value : nil
     }
 
+    /// The REAL app-group container path. Shared apps live at
+    /// `<appGroupPath>/LiveContainer/Applications`, but LC's guest hook
+    /// intercepts `containerURL(forSecurityApplicationGroupIdentifier:)`:
+    /// only LC's real team-based group id returns this path, other ids
+    /// (including our hardcoded guesses) are redirected to an empty
+    /// `LiveContainer/Data/AppGroup/<id>` folder. So ask LC itself via
+    /// the ObjC runtime: `+[LCSharedUtils appGroupPath]`, falling back
+    /// to the `+[NSUserDefaults lcAppGroupPath]` category.
+    static func realAppGroupPath() -> URL? {
+        for (className, selectorName) in [("LCSharedUtils", "appGroupPath"),
+                                          ("NSUserDefaults", "lcAppGroupPath")] {
+            guard let object = classMethodObject(className: className,
+                                                 selectorName: selectorName)
+            else { continue }
+            if let url = object as? URL { return url }
+            if let path = object as? String, !path.isEmpty {
+                return URL(fileURLWithPath: path, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    private static func classMethodObject(className: String,
+                                          selectorName: String) -> AnyObject? {
+        guard let cls = NSClassFromString(className) else { return nil }
+        let selector = NSSelectorFromString(selectorName)
+        guard let method = class_getClassMethod(cls, selector) else { return nil }
+        typealias IMP = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+        let imp = unsafeBitCast(method_getImplementation(method), to: IMP.self)
+        return imp(cls, selector)?.takeUnretainedValue()
+    }
+
     static func discover() -> Result {
         var result = Result(homePath: homePath)
+        var scanned: [InstalledApp] = []
+        var knownPaths = Set<String>()
+        var scannedDirs = Set<String>()
+        func scan(_ dir: URL) {
+            guard scannedDirs.insert(dir.path).inserted else { return }
+            let apps = installedApps(in: dir)
+            result.scanLocations.append(ScanLocation(
+                path: dir.path, count: apps.count,
+                exists: FileManager.default.fileExists(atPath: dir.path)))
+            for app in apps where knownPaths.insert(app.bundlePath).inserted {
+                scanned.append(app)
+            }
+        }
 
+        var preferencesSourceURLs: [URL] = []
+        var localApplicationsDirExists = false
         if let homePath {
             let home = URL(fileURLWithPath: homePath, isDirectory: true)
-            result.sourceURLs = sourceURLs(inPreferencesOf: home)
-            result.installedApps = installedApps(
-                in: home.appendingPathComponent("Documents/Applications", isDirectory: true))
+            preferencesSourceURLs = sourceURLs(inPreferencesOf: home)
+            result.sourceURLs = preferencesSourceURLs
+            let applicationsDir = home.appendingPathComponent(
+                "Documents/Applications", isDirectory: true)
+            localApplicationsDirExists = FileManager.default
+                .fileExists(atPath: applicationsDir.path)
+            scan(applicationsDir)
         }
-        // Shared apps live in the app group, visible to every LC instance.
-        // As a guest we run with LiveContainer's entitlements, so its groups
-        // resolve here; both known layouts are scanned and de-duplicated.
-        var knownPaths = Set(result.installedApps.map(\.bundlePath))
+        // Shared apps live in the REAL app group at
+        // LiveContainer/Applications. Resolve that path from LC itself;
+        // hardcoded group ids are redirected by LC's guest hook to an
+        // empty folder, so they are only a fallback.
+        let groupLayouts = ["LiveContainer/Applications",
+                            "LiveContainer/Shared/Applications",
+                            "Applications",
+                            "Shared/Applications"]
+        if let groupPath = realAppGroupPath() {
+            result.appGroupPath = groupPath.path
+            for relative in groupLayouts {
+                scan(groupPath.appendingPathComponent(relative, isDirectory: true))
+            }
+        }
         for groupID in appGroupIDs {
             guard let group = FileManager.default
                 .containerURL(forSecurityApplicationGroupIdentifier: groupID) else { continue }
-            for relative in ["LiveContainer/Applications", "LiveContainer/Shared/Applications"] {
-                for app in installedApps(
-                    in: group.appendingPathComponent(relative, isDirectory: true))
-                where knownPaths.insert(app.bundlePath).inserted {
-                    result.installedApps.append(app)
-                }
+            for relative in groupLayouts {
+                scan(group.appendingPathComponent(relative, isDirectory: true))
             }
         }
 
@@ -59,8 +136,8 @@ enum LiveContainerDiscovery {
             let accessing = folder.startAccessingSecurityScopedResource()
             defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
             result.usedManualFolder = true
-            if result.installedApps.isEmpty, let appsDir = applicationsDirectory(under: folder) {
-                result.installedApps = installedApps(in: appsDir)
+            if let appsDir = applicationsDirectory(under: folder) {
+                scan(appsDir)
             }
             if result.sourceURLs.isEmpty {
                 // The picked folder may be LC's Documents or its HOME.
@@ -84,6 +161,29 @@ enum LiveContainerDiscovery {
                 result.sourceURLs = cached
                 result.sourceURLsFromCache = true
             }
+        }
+
+        // Installed apps have the same cross-instance problem: private
+        // apps live in the primary's Documents/Applications, invisible
+        // from LC2. Reading sources from this instance's preferences is
+        // our signal that this IS the primary, so only then do we
+        // overwrite the shared installed-app cache with the live scan
+        // (which also stops uninstalled apps lingering in the cache).
+        // Otherwise merge the cache in, preferring live-scanned copies.
+        result.scannedInstalledCount = scanned.count
+        let isPrimaryInstance = !preferencesSourceURLs.isEmpty
+        if isPrimaryInstance && localApplicationsDirExists {
+            cacheInstalledApps(scanned)
+            result.installedApps = scanned
+        } else {
+            let merged = mergeInstalledApps(scanned: scanned,
+                                            cached: cachedInstalledApps())
+            result.installedApps = merged.apps
+            result.cachedInstalledCount = merged.cacheContribution
+            result.installedAppsFromCache = merged.cacheContribution > 0
+        }
+        result.installedApps.sort {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         return result
     }
@@ -139,11 +239,24 @@ enum LiveContainerDiscovery {
         return strings.compactMap(parseSourceURLString)
     }
 
-    private static func sourceCacheFileURL(inGroup groupID: String) -> URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: groupID)?
-            .appendingPathComponent("LiveContainer/SourceBrowser/sources.json",
-                                    isDirectory: false)
+    /// Cache file locations, best first: the real app-group path (shared
+    /// by every LC instance), then the hardcoded-group locations used by
+    /// older versions (kept for reading and as a write fallback).
+    private static func cacheFileURLs(_ filename: String) -> [URL] {
+        var urls: [URL] = []
+        var seen = Set<String>()
+        func append(_ base: URL?) {
+            guard let base else { return }
+            let file = base.appendingPathComponent(
+                "LiveContainer/SourceBrowser/\(filename)", isDirectory: false)
+            if seen.insert(file.path).inserted { urls.append(file) }
+        }
+        append(realAppGroupPath())
+        for groupID in appGroupIDs {
+            append(FileManager.default
+                .containerURL(forSecurityApplicationGroupIdentifier: groupID))
+        }
+        return urls
     }
 
     /// Persists the source list to UserDefaults and to a JSON file in each
@@ -155,8 +268,7 @@ enum LiveContainerDiscovery {
         UserDefaults.standard.set(urls.map(\.absoluteString),
                                   forKey: cachedSourceURLsKey)
         guard let data = encodeCachedSourceURLs(urls) else { return }
-        for groupID in appGroupIDs {
-            guard let file = sourceCacheFileURL(inGroup: groupID) else { continue }
+        for file in cacheFileURLs("sources.json") {
             try? FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(),
                 withIntermediateDirectories: true)
@@ -167,14 +279,70 @@ enum LiveContainerDiscovery {
     /// App-group cache file first (shared across instances), then the
     /// UserDefaults copy.
     static func cachedSourceURLs() -> [URL] {
-        for groupID in appGroupIDs {
-            guard let file = sourceCacheFileURL(inGroup: groupID),
-                  let data = try? Data(contentsOf: file) else { continue }
+        for file in cacheFileURLs("sources.json") {
+            guard let data = try? Data(contentsOf: file) else { continue }
             let urls = decodeCachedSourceURLs(data)
             if !urls.isEmpty { return urls }
         }
         return (UserDefaults.standard.stringArray(forKey: cachedSourceURLsKey) ?? [])
             .compactMap(parseSourceURLString)
+    }
+
+    // MARK: Installed-app cache (shared across LC instances)
+
+    static func encodeCachedInstalledApps(_ apps: [InstalledApp]) -> Data? {
+        try? JSONEncoder().encode(apps)
+    }
+
+    static func decodeCachedInstalledApps(_ data: Data) -> [InstalledApp] {
+        (try? JSONDecoder().decode([InstalledApp].self, from: data)) ?? []
+    }
+
+    /// Merge cached installs into the live scan. De-duplicated by
+    /// normalized bundle id + version + build, live copies win.
+    static func mergeInstalledApps(scanned: [InstalledApp], cached: [InstalledApp])
+        -> (apps: [InstalledApp], cacheContribution: Int) {
+        func key(_ app: InstalledApp) -> String {
+            [BundleID.normalized(app.bundleIdentifier),
+             app.version ?? "", app.buildVersion ?? ""].joined(separator: "|")
+        }
+        var seen = Set(scanned.map(key))
+        var apps = scanned
+        var contribution = 0
+        for app in cached where seen.insert(key(app)).inserted {
+            apps.append(app)
+            contribution += 1
+        }
+        return (apps, contribution)
+    }
+
+    /// Persists the installed list to UserDefaults and to a JSON file in
+    /// each resolvable app group. Best-effort; failures are ignored.
+    /// Only called from the primary instance, so the cache is overwritten
+    /// with the current truth whenever the primary scan runs.
+    static func cacheInstalledApps(_ apps: [InstalledApp]) {
+        guard let data = encodeCachedInstalledApps(apps) else { return }
+        UserDefaults.standard.set(data, forKey: cachedInstalledAppsKey)
+        for file in cacheFileURLs("installed.json") {
+            try? FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            try? data.write(to: file, options: [.atomic])
+        }
+    }
+
+    /// App-group cache file first (shared across instances), then the
+    /// UserDefaults copy.
+    static func cachedInstalledApps() -> [InstalledApp] {
+        for file in cacheFileURLs("installed.json") {
+            guard let data = try? Data(contentsOf: file) else { continue }
+            let apps = decodeCachedInstalledApps(data)
+            if !apps.isEmpty { return apps }
+        }
+        guard let data = UserDefaults.standard.data(forKey: cachedInstalledAppsKey) else {
+            return []
+        }
+        return decodeCachedInstalledApps(data)
     }
 
     // MARK: Installed apps
@@ -189,6 +357,7 @@ enum LiveContainerDiscovery {
             folder.appendingPathComponent("Documents/Applications", isDirectory: true),
             folder.appendingPathComponent("LiveContainer/Applications", isDirectory: true),
             folder.appendingPathComponent("LiveContainer/Shared/Applications", isDirectory: true),
+            folder.appendingPathComponent("Shared/Applications", isDirectory: true),
         ]
         for candidate in candidates {
             guard let items = try? fm.contentsOfDirectory(
@@ -220,12 +389,28 @@ enum LiveContainerDiscovery {
         let bundleID = (originalID?.isEmpty == false)
             ? originalID!
             : stringValue(info["CFBundleIdentifier"])
-        guard let bundleID, !bundleID.isEmpty else { return nil }
+        guard let bundleID, !bundleID.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
         let name = stringValue(info["CFBundleDisplayName"])
             ?? stringValue(info["CFBundleName"])
             ?? bundleURL.deletingPathExtension().lastPathComponent
+        // Aliases: every identifier this install might be listed under in
+        // a source, so matching does not depend on one exact spelling.
+        let relativeStem = stringValue(lcInfo?["relativeBundlePath"]).map {
+            BundleID.folderStemAlias(
+                URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent)
+        }
+        let aliases = [originalID,
+                       stringValue(info["CFBundleIdentifier"]),
+                       BundleID.folderStemAlias(
+                           bundleURL.deletingPathExtension().lastPathComponent),
+                       relativeStem]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         return InstalledApp(
-            bundleIdentifier: bundleID,
+            bundleIdentifier: bundleID.trimmingCharacters(in: .whitespacesAndNewlines),
+            bundleIDAliases: aliases,
             name: name,
             version: stringValue(info["CFBundleShortVersionString"]),
             buildVersion: stringValue(info["CFBundleVersion"]),
