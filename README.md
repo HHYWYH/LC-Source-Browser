@@ -6,6 +6,10 @@
 - 点击任意 App 弹出详情：大图标、开发者、副标题、分类/版本/最低系统/大小/更新日期信息胶囊、安装、下载 IPA 并分享安装与复制链接按钮；截图横滑轮播在简介之前，点截图可全屏左右滑动查看；另有版本/构建号、发布日期、Bundle ID、已安装状态与版本对比。
 - 已安装程序的更新提醒：与源中最高版本对比，可更新的在列表里显示「可更新 旧 → 新」徽标；新发现的更新会发本地通知（同一 App 同一新版本只提醒一次）。
 
+## 下载
+
+到本仓库的 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 页面下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行：文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入。版本说明见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 为什么是 App，而不是 tweak 插件
 
 LiveContainer 的 tweak（dylib）只会注入到 guest App 的进程里，无法给 LiveContainer 宿主本身增加界面。所以本工程做成一个普通的 guest App，装进 LiveContainer 后在里面运行，通过 LiveContainer 暴露给 guest 的环境读取宿主数据。
@@ -32,7 +36,7 @@ guest App 运行时，LiveContainer 会设置环境变量 `LC_HOME_PATH`，指�
 2. `xcodebuild -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO` 构建；
 3. 把 `.app` 打进 `Payload/` 生成未签名 `LCSourcesPlugin.ipa` 并作为 artifact 上传。
 
-在 Actions 运行结果里下载 `LCSourcesPlugin-ipa` 即可。也可以在 Actions 页面手动 `workflow_dispatch` 触发。
+构建成功后 IPA 会作为 artifact 上传（`LCSourcesPlugin-ipa`），同时按 `project.yml` 中的版本号自动发布到 GitHub Releases（tag `v<版本号>`，说明取自 `RELEASE_NOTES.md`）。也可以在 Actions 页面手动 `workflow_dispatch` 触发。构建只在 `project.yml` 变化时自动触发。
 
 ### 方式二：本地 Mac
 
@@ -92,6 +96,8 @@ LCSourcesPlugin/
   Assets.xcassets/             App 图标（AppIcon，1024 单尺寸）
 LCSourcesPluginTests/           单元测试（版本比较、源解码、更新判定）
 sample-source.json              示例源
+CHANGELOG.md                    版本更新日志
+RELEASE_NOTES.md                当前版本 Release 说明（发布时用作说明正文）
 scripts/validate.py             离线校验（示例源、project.yml、版本比较镜像用例）
 Scripts/generate-app-icon.sh    构建前由内嵌 base64 生成 App 图标 PNG（仓库不存二进制文件）
 .github/workflows/build-ipa.yml GitHub Actions 构建未签名 IPA
