@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Larger shared URL cache so AsyncImage icons/screenshots are
+        // reused across launches instead of refetched every entry.
+        SourceService.configureSharedURLCache()
         UNUserNotificationCenter.current().delegate = self
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: AppState.refreshTaskIdentifier, using: nil
