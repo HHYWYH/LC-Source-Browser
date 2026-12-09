@@ -9,10 +9,17 @@ enum LiveContainerDiscovery {
     static let sourceURLsKey = "LCAltStoreSourceURLs"
     static let manualSourceURLsKey = "ManualSourceURLs"
     static let folderBookmarkKey = "LiveContainerFolderBookmark"
+    static let cachedSourceURLsKey = "CachedSourceURLs"
+    static let appGroupIDs = ["group.com.kdt.livecontainer",
+                              "group.com.SideStore.SideStore"]
 
     struct Result: Sendable {
         var homePath: String?
         var sourceURLs: [URL] = []
+        /// True when `sourceURLs` came from the cross-instance cache rather
+        /// than this instance's preferences (e.g. running in LC2, whose own
+        /// preferences do not contain the primary's source list).
+        var sourceURLsFromCache = false
         var installedApps: [InstalledApp] = []
         var usedManualFolder = false
     }
@@ -35,7 +42,7 @@ enum LiveContainerDiscovery {
         // As a guest we run with LiveContainer's entitlements, so its groups
         // resolve here; both known layouts are scanned and de-duplicated.
         var knownPaths = Set(result.installedApps.map(\.bundlePath))
-        for groupID in ["group.com.kdt.livecontainer", "group.com.SideStore.SideStore"] {
+        for groupID in appGroupIDs {
             guard let group = FileManager.default
                 .containerURL(forSecurityApplicationGroupIdentifier: groupID) else { continue }
             for relative in ["LiveContainer/Applications", "LiveContainer/Shared/Applications"] {
@@ -63,6 +70,21 @@ enum LiveContainerDiscovery {
                 }
             }
         }
+
+        // The source list lives in the PRIMARY instance's standard
+        // UserDefaults, which a secondary instance (LC2/LC3) cannot see:
+        // its own preferences are empty. So whenever we do read sources
+        // from preferences, cache them where every instance can reach
+        // them, and fall back to that cache when preferences yield none.
+        if !result.sourceURLs.isEmpty {
+            cacheSourceURLs(result.sourceURLs)
+        } else {
+            let cached = cachedSourceURLs()
+            if !cached.isEmpty {
+                result.sourceURLs = cached
+                result.sourceURLsFromCache = true
+            }
+        }
         return result
     }
 
@@ -79,14 +101,7 @@ enum LiveContainerDiscovery {
                     from: data, options: [], format: nil),
                   let dict = object as? [String: Any],
                   let strings = dict[sourceURLsKey] as? [String] else { continue }
-            // Sources may be remote URLs or local files added by path.
-            let urls = strings.compactMap { raw -> URL? in
-                let value = raw.trimmingCharacters(in: .whitespaces)
-                if value.hasPrefix("/") { return URL(fileURLWithPath: value) }
-                guard let url = URL(string: value),
-                      ["http", "https", "file"].contains(url.scheme ?? "") else { return nil }
-                return url
-            }
+            let urls = strings.compactMap(parseSourceURLString)
             if !urls.isEmpty { return urls }
         }
         return []
@@ -100,6 +115,66 @@ enum LiveContainerDiscovery {
         set {
             UserDefaults.standard.set(newValue.map(\.absoluteString), forKey: manualSourceURLsKey)
         }
+    }
+
+    // MARK: Source-list cache (shared across LC instances)
+
+    /// Sources may be remote URLs or local files added by path.
+    static func parseSourceURLString(_ raw: String) -> URL? {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        if value.hasPrefix("/") { return URL(fileURLWithPath: value) }
+        guard let url = URL(string: value),
+              ["http", "https", "file"].contains(url.scheme ?? "") else { return nil }
+        return url
+    }
+
+    static func encodeCachedSourceURLs(_ urls: [URL]) -> Data? {
+        try? JSONEncoder().encode(urls.map(\.absoluteString))
+    }
+
+    static func decodeCachedSourceURLs(_ data: Data) -> [URL] {
+        guard let strings = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return strings.compactMap(parseSourceURLString)
+    }
+
+    private static func sourceCacheFileURL(inGroup groupID: String) -> URL? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: groupID)?
+            .appendingPathComponent("LiveContainer/SourceBrowser/sources.json",
+                                    isDirectory: false)
+    }
+
+    /// Persists the source list to UserDefaults and to a JSON file in each
+    /// resolvable app group, so a launch from LC2/LC3 (which cannot read
+    /// the primary's preferences) can still show the added sources.
+    /// Failures are ignored: the cache is best-effort.
+    static func cacheSourceURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        UserDefaults.standard.set(urls.map(\.absoluteString),
+                                  forKey: cachedSourceURLsKey)
+        guard let data = encodeCachedSourceURLs(urls) else { return }
+        for groupID in appGroupIDs {
+            guard let file = sourceCacheFileURL(inGroup: groupID) else { continue }
+            try? FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            try? data.write(to: file, options: [.atomic])
+        }
+    }
+
+    /// App-group cache file first (shared across instances), then the
+    /// UserDefaults copy.
+    static func cachedSourceURLs() -> [URL] {
+        for groupID in appGroupIDs {
+            guard let file = sourceCacheFileURL(inGroup: groupID),
+                  let data = try? Data(contentsOf: file) else { continue }
+            let urls = decodeCachedSourceURLs(data)
+            if !urls.isEmpty { return urls }
+        }
+        return (UserDefaults.standard.stringArray(forKey: cachedSourceURLsKey) ?? [])
+            .compactMap(parseSourceURLString)
     }
 
     // MARK: Installed apps
