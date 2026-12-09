@@ -177,3 +177,82 @@ final class SourceCacheTests: XCTestCase {
         XCTAssertTrue(LiveContainerDiscovery.decodeCachedSourceURLs(Data()).isEmpty)
     }
 }
+
+final class InstalledMatchingTests: XCTestCase {
+    func testNormalization() {
+        XCTAssertEqual(BundleID.normalized("  Com.Example.App \n"), "com.example.app")
+        XCTAssertEqual(BundleID.normalized(""), "")
+    }
+
+    func testFolderStemAliasStripsTimestampSuffix() {
+        XCTAssertEqual(BundleID.folderStemAlias("com.example.app_1733700000"),
+                       "com.example.app")
+        XCTAssertEqual(BundleID.folderStemAlias("com.example.app"), "com.example.app")
+        XCTAssertEqual(BundleID.folderStemAlias("com.example.app_beta"),
+                       "com.example.app_beta")
+    }
+
+    func testAliasAndCaseInsensitiveMatching() {
+        let installed = InstalledApp(
+            bundleIdentifier: "com.example.rewritten",
+            bundleIDAliases: ["Com.Example.Original", "com.example.rewritten_123"],
+            name: "A", version: "1.0", buildVersion: "1", bundlePath: "/tmp/A.app")
+        let index = InstalledAppMatching.index([installed])
+        XCTAssertEqual(InstalledAppMatching.match(
+            sourceBundleIdentifier: " com.example.original ", in: index)?.name, "A")
+        XCTAssertEqual(InstalledAppMatching.match(
+            sourceBundleIdentifier: "COM.EXAMPLE.REWRITTEN", in: index)?.name, "A")
+        XCTAssertNil(InstalledAppMatching.match(
+            sourceBundleIdentifier: "com.example.other", in: index))
+    }
+
+    func testNewestDuplicateWins() {
+        let old = InstalledApp(bundleIdentifier: "com.example.a", name: "A",
+                               version: "1.0", buildVersion: nil, bundlePath: "/tmp/old.app")
+        let new = InstalledApp(bundleIdentifier: "COM.EXAMPLE.A", name: "A",
+                               version: "2.0", buildVersion: nil, bundlePath: "/tmp/new.app")
+        let index = InstalledAppMatching.index([old, new])
+        XCTAssertEqual(InstalledAppMatching.match(
+            sourceBundleIdentifier: "com.example.a", in: index)?.version, "2.0")
+    }
+}
+
+final class InstalledCacheTests: XCTestCase {
+    func testCacheEncodeDecodeRoundTrip() throws {
+        let apps = [
+            InstalledApp(bundleIdentifier: "com.example.a",
+                         bundleIDAliases: ["com.example.a", "com.example.original"],
+                         name: "A", version: "1.2", buildVersion: "34",
+                         bundlePath: "/tmp/A.app"),
+            InstalledApp(bundleIdentifier: "com.example.b", name: "B",
+                         version: nil, buildVersion: nil, bundlePath: "/tmp/B.app"),
+        ]
+        let data = try XCTUnwrap(LiveContainerDiscovery.encodeCachedInstalledApps(apps))
+        XCTAssertEqual(LiveContainerDiscovery.decodeCachedInstalledApps(data), apps)
+    }
+
+    func testCacheDecodeLegacyWithoutAliasesAndGarbage() {
+        let legacy = #"[{"bundleIdentifier":"com.example.a","name":"A","version":"1.0","bundlePath":"/tmp/A.app"}]"#
+        let apps = LiveContainerDiscovery.decodeCachedInstalledApps(Data(legacy.utf8))
+        XCTAssertEqual(apps.count, 1)
+        XCTAssertEqual(apps.first?.bundleIDAliases, [])
+        XCTAssertTrue(LiveContainerDiscovery.decodeCachedInstalledApps(Data("nope".utf8)).isEmpty)
+        XCTAssertTrue(LiveContainerDiscovery.decodeCachedInstalledApps(Data()).isEmpty)
+    }
+
+    func testMergePrefersScannedAndCountsCache() {
+        let scanned = [InstalledApp(bundleIdentifier: "com.example.a", name: "A",
+                                    version: "1.0", buildVersion: "1",
+                                    bundlePath: "/live/A.app")]
+        let cached = [
+            InstalledApp(bundleIdentifier: "COM.EXAMPLE.A", name: "A",
+                         version: "1.0", buildVersion: "1", bundlePath: "/cache/A.app"),
+            InstalledApp(bundleIdentifier: "com.example.b", name: "B",
+                         version: "2.0", buildVersion: nil, bundlePath: "/cache/B.app"),
+        ]
+        let merged = LiveContainerDiscovery.mergeInstalledApps(scanned: scanned, cached: cached)
+        XCTAssertEqual(merged.apps.count, 2)
+        XCTAssertEqual(merged.cacheContribution, 1)
+        XCTAssertEqual(merged.apps.first?.bundlePath, "/live/A.app")
+    }
+}
