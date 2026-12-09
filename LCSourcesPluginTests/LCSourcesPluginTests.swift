@@ -256,3 +256,48 @@ final class InstalledCacheTests: XCTestCase {
         XCTAssertEqual(merged.apps.first?.bundlePath, "/live/A.app")
     }
 }
+
+final class PendingInstallTests: XCTestCase {
+    private func installed(version: String?, build: String? = nil) -> InstalledApp {
+        InstalledApp(bundleIdentifier: "com.example.a", name: "A",
+                     version: version, buildVersion: build, bundlePath: "/tmp/A.app")
+    }
+
+    func testNormalizesBundleIdentifier() {
+        let pending = PendingInstall(bundleIdentifier: " Com.Example.A ",
+                                     expectedVersion: "2.0")
+        XCTAssertEqual(pending.bundleIdentifier, "com.example.a")
+    }
+
+    func testNotSatisfiedWhenNotInstalledOrOlder() {
+        let pending = PendingInstall(bundleIdentifier: "com.example.a",
+                                     expectedVersion: "2.0")
+        XCTAssertFalse(pending.isSatisfied(by: nil))
+        XCTAssertFalse(pending.isSatisfied(by: installed(version: "1.9")))
+        XCTAssertFalse(pending.isSatisfied(by: installed(version: nil)))
+    }
+
+    func testSatisfiedAtOrBeyondExpectedVersion() {
+        let pending = PendingInstall(bundleIdentifier: "com.example.a",
+                                     expectedVersion: "2.0")
+        XCTAssertTrue(pending.isSatisfied(by: installed(version: "2.0")))
+        XCTAssertTrue(pending.isSatisfied(by: installed(version: "2.0.1")))
+        XCTAssertTrue(pending.isSatisfied(by: installed(version: "3.0")))
+    }
+
+    func testBuildVersionGate() {
+        let pending = PendingInstall(bundleIdentifier: "com.example.a",
+                                     expectedVersion: "2.0",
+                                     expectedBuildVersion: "10")
+        XCTAssertFalse(pending.isSatisfied(by: installed(version: "2.0", build: "9")))
+        XCTAssertTrue(pending.isSatisfied(by: installed(version: "2.0", build: "10")))
+        XCTAssertTrue(pending.isSatisfied(by: installed(version: "2.1", build: "1")))
+    }
+
+    func testNoExpectedVersionAnyInstallCounts() {
+        let pending = PendingInstall(bundleIdentifier: "com.example.a",
+                                     expectedVersion: nil)
+        XCTAssertFalse(pending.isSatisfied(by: nil))
+        XCTAssertTrue(pending.isSatisfied(by: installed(version: nil)))
+    }
+}
