@@ -1,0 +1,69 @@
+name: LCSourcesPlugin
+options:
+  bundleIdPrefix: com.jhon
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: "3"
+targets:
+  LCSourcesPlugin:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - LCSourcesPlugin
+    info:
+      path: LCSourcesPlugin/Info.plist
+      properties:
+        CFBundleDisplayName: 源浏览器
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.jhon.lcsourcesplugin.refresh
+        UIBackgroundModes:
+          - fetch
+          - processing
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jhon.lcsourcesplugin
+        PRODUCT_NAME: LCSourcesPlugin
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+  LCSourcesPluginTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - LCSourcesPluginTests
+    dependencies:
+      - target: LCSourcesPlugin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jhon.lcsourcesplugin.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  LCSourcesPlugin:
+    build:
+      targets:
+        LCSourcesPlugin: all
+        LCSourcesPluginTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - LCSourcesPluginTests
+    archive:
+      config: Release
