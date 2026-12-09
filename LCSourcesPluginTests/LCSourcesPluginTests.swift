@@ -458,3 +458,57 @@ final class SelfUpdateLogicTests: XCTestCase {
         XCTAssertNil(SelfUpdateLogic.notesExcerpt(from: "  \n"))
     }
 }
+
+final class SourceCacheLogicTests: XCTestCase {
+    func testCacheKeyStableAndDistinct() throws {
+        let a = try XCTUnwrap(URL(string: "https://example.com/source.json"))
+        let b = try XCTUnwrap(URL(string: "https://example.com/other.json"))
+        XCTAssertEqual(SourceCacheLogic.cacheKey(for: a),
+                       SourceCacheLogic.cacheKey(for: a))
+        XCTAssertNotEqual(SourceCacheLogic.cacheKey(for: a),
+                          SourceCacheLogic.cacheKey(for: b))
+        XCTAssertEqual(SourceCacheLogic.cacheKey(for: a).count, 64)
+    }
+
+    func testMetadataRoundTrip() throws {
+        let metadata = SourceCacheLogic.Metadata(
+            urlString: "https://example.com/source.json",
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            etag: "\"abc123\"",
+            lastModified: "Wed, 09 Dec 2026 00:00:00 GMT")
+        let data = try XCTUnwrap(SourceCacheLogic.encodeMetadata(metadata))
+        XCTAssertEqual(SourceCacheLogic.decodeMetadata(data), metadata)
+        XCTAssertNil(SourceCacheLogic.decodeMetadata(Data("nope".utf8)))
+    }
+
+    func testConditionalHeaders() {
+        XCTAssertEqual(SourceCacheLogic.conditionalHeaders(for: nil), [:])
+        let both = SourceCacheLogic.Metadata(
+            urlString: "https://example.com/s.json", fetchedAt: Date(),
+            etag: "\"v1\"", lastModified: "Wed, 09 Dec 2026 00:00:00 GMT")
+        XCTAssertEqual(SourceCacheLogic.conditionalHeaders(for: both), [
+            "If-None-Match": "\"v1\"",
+            "If-Modified-Since": "Wed, 09 Dec 2026 00:00:00 GMT",
+        ])
+        let etagOnly = SourceCacheLogic.Metadata(
+            urlString: "https://example.com/s.json", fetchedAt: Date(),
+            etag: "\"v1\"", lastModified: nil)
+        XCTAssertEqual(SourceCacheLogic.conditionalHeaders(for: etagOnly),
+                       ["If-None-Match": "\"v1\""])
+        let empty = SourceCacheLogic.Metadata(
+            urlString: "https://example.com/s.json", fetchedAt: Date(),
+            etag: "", lastModified: "")
+        XCTAssertEqual(SourceCacheLogic.conditionalHeaders(for: empty), [:])
+    }
+
+    func testShouldUseCachedBody() {
+        XCTAssertTrue(SourceCacheLogic.shouldUseCachedBody(
+            statusCode: 304, hasCachedBody: true))
+        XCTAssertFalse(SourceCacheLogic.shouldUseCachedBody(
+            statusCode: 304, hasCachedBody: false))
+        XCTAssertFalse(SourceCacheLogic.shouldUseCachedBody(
+            statusCode: 200, hasCachedBody: true))
+        XCTAssertFalse(SourceCacheLogic.shouldUseCachedBody(
+            statusCode: 500, hasCachedBody: true))
+    }
+}
