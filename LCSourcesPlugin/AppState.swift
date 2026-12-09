@@ -13,6 +13,13 @@ final class AppState: ObservableObject {
     /// True when the source list came from the cross-instance cache
     /// (running in LC2/LC3, which cannot read the primary's preferences).
     @Published private(set) var sourceURLsFromCache = false
+    /// True when part of the installed list came from the cross-instance
+    /// cache (running in LC2/LC3, which cannot see primary private apps).
+    @Published private(set) var installedAppsFromCache = false
+    @Published private(set) var scannedInstalledCount = 0
+    @Published private(set) var cachedInstalledCount = 0
+    @Published private(set) var appGroupPath: String?
+    @Published private(set) var scanLocations: [LiveContainerDiscovery.ScanLocation] = []
     @Published private(set) var errors: [String] = []
     @Published private(set) var isLoading = false
     @Published private(set) var homePath: String?
@@ -33,6 +40,11 @@ final class AppState: ObservableObject {
         let discovery = LiveContainerDiscovery.discover()
         homePath = discovery.homePath
         sourceURLsFromCache = discovery.sourceURLsFromCache
+        installedAppsFromCache = discovery.installedAppsFromCache
+        scannedInstalledCount = discovery.scannedInstalledCount
+        cachedInstalledCount = discovery.cachedInstalledCount
+        appGroupPath = discovery.appGroupPath
+        scanLocations = discovery.scanLocations
         installedApps = discovery.installedApps
         hasManualFolder = LiveContainerDiscovery.hasFolderBookmark
 
@@ -67,13 +79,10 @@ final class AppState: ObservableObject {
         }
 
         // Same app may exist privately and shared; keep the newest copy so
-        // update detection never fires against a stale duplicate.
-        let installedByID = Dictionary(
-            installedApps.map { ($0.bundleIdentifier, $0) },
-            uniquingKeysWith: { a, b in
-                VersionComparator.compare(a.version ?? "0", b.version ?? "0")
-                    == .orderedAscending ? b : a
-            })
+        // update detection never fires against a stale duplicate. Matching
+        // is by normalized (trimmed, lowercased) identifier over the
+        // primary id and all aliases.
+        let installedByID = InstalledAppMatching.index(installedApps)
         var newEntries: [AppEntry] = []
         var newErrors: [String] = []
         var names: [String] = []
@@ -85,7 +94,9 @@ final class AppState: ObservableObject {
                 where !app.bundleIdentifier.isEmpty {
                     newEntries.append(AppEntry(
                         app: app, sourceName: fetched.name, sourceURL: fetched.url,
-                        installed: installedByID[app.bundleIdentifier],
+                        installed: InstalledAppMatching.match(
+                            sourceBundleIdentifier: app.bundleIdentifier,
+                            in: installedByID),
                         occurrence: occurrence))
                 }
             case .failure(let error):
