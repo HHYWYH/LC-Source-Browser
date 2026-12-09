@@ -3,6 +3,7 @@ name: Build unsigned IPA
 on:
   push:
     branches: [main]
+    paths: [project.yml]
   workflow_dispatch:
 
 jobs:
