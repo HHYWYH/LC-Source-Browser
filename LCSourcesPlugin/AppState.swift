@@ -509,7 +509,8 @@ final class AppState: ObservableObject {
             }
         } catch {
             if manual {
-                selfUpdateAlert = .failed("无法获取最新版本信息，请检查网络后重试。")
+                selfUpdateAlert = .failed((error as? LocalizedError)?.errorDescription
+                    ?? "无法获取最新版本信息：\(error.localizedDescription)")
             }
         }
     }
