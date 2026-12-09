@@ -1,4 +1,4 @@
-# v1.12: cache-first progressive source loading
+# v1.14: self-update check via releases redirect
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
