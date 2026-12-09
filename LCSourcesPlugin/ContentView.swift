@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage(InstallLauncher.preferenceKey) private var installScheme = "auto"
+    @State private var showingInstallGuide = false
     @State private var installFailureEntry: AppEntry?
     @State private var searchText = ""
     @State private var selectedSource: String? // nil = all sources
@@ -98,15 +98,10 @@ struct ContentView: View {
                             }
                         }
                         Divider()
-                        Menu {
-                            Picker("安装调起方式", selection: $installScheme) {
-                                Text("自动（推荐）").tag("auto")
-                                Text("LiveContainer2").tag("livecontainer2")
-                                Text("LiveContainer3").tag("livecontainer3")
-                                Text("LiveContainer（本实例）").tag("livecontainer")
-                            }
+                        Button {
+                            showingInstallGuide = true
                         } label: {
-                            Label("安装调起方式", systemImage: "arrow.up.forward.app")
+                            Label("安装使用说明", systemImage: "arrow.up.forward.app")
                         }
                     } label: {
                         Image(systemName: "plus.circle")
@@ -147,6 +142,11 @@ struct ContentView: View {
             } message: {
                 Text(folderError ?? "")
             }
+            .alert("安装使用说明", isPresented: $showingInstallGuide) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("安装只能由主 LiveContainer 完成，副 LiveContainer（灰色图标）只能启动 App、不能安装。请先在主 LiveContainer 里把「源浏览器」转换为共享 App（Shared App），再从副 LiveContainer 启动它，或在主 LiveContainer 里以多任务（Multitask）方式启动；之后点「安装/更新」会调起主 LiveContainer 完成安装。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 可能会提示重启后安装。")
+            }
             .alert("无法调起安装", isPresented: Binding(
                 get: { installFailureEntry != nil },
                 set: { if !$0 { installFailureEntry = nil } }
@@ -159,7 +159,7 @@ struct ContentView: View {
                 }
                 Button("好", role: .cancel) { installFailureEntry = nil }
             } message: {
-                Text("没有 LiveContainer 实例响应安装请求。本 App 运行在 LiveContainer 内，安装需要调起另一个实例（默认 LiveContainer2），请确认已启用多任务/第二个 LiveContainer，或在右上角菜单里调整「安装调起方式」。也可以复制下载链接后手动在 LiveContainer 中安装。")
+                Text("未能调起主 LiveContainer 安装。安装只能由主 LiveContainer 完成，副 LiveContainer（灰色图标）只能启动 App、不能安装。请先在主 LiveContainer 里把「源浏览器」转换为共享 App（Shared App），再从副 LiveContainer 启动它，或在主 LiveContainer 里以多任务（Multitask）方式启动；之后点「安装/更新」会调起主 LiveContainer 完成安装。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 可能会提示重启后安装。也可以复制下载链接后手动在主 LiveContainer 中安装。")
             }
         }
     }
