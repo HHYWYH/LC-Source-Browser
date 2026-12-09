@@ -512,3 +512,96 @@ final class SourceCacheLogicTests: XCTestCase {
             statusCode: 500, hasCachedBody: true))
     }
 }
+
+final class PrecomputedEntryTests: XCTestCase {
+    private func makeEntry(installedVersion: String?) throws -> AppEntry {
+        let json = """
+        {"apps": [{"name": "Demo", "bundleIdentifier": "com.example.demo",
+          "developerName": "Example", "subtitle": "A demo",
+          "category": "utilities", "iconURL": "icons/demo.png",
+          "versions": [
+            {"version": "1.0", "releaseDate": "2026-01-01",
+             "downloadURL": "https://example.com/demo-1.0.ipa", "size": 1024},
+            {"version": "2.0", "buildVersion": "5",
+             "releaseDate": "2026-02-01T00:00:00Z", "minOSVersion": "16.0",
+             "downloadURL": "apps/demo-2.0.ipa", "size": 2500000}
+          ]}]}
+        """
+        let source = try JSONDecoder().decode(AltStoreSource.self,
+                                              from: Data(json.utf8))
+        let installed = installedVersion.map {
+            InstalledApp(bundleIdentifier: "com.example.demo", name: "Demo",
+                         version: $0, buildVersion: nil,
+                         bundlePath: "/tmp/Demo.app")
+        }
+        return AppEntry(app: source.apps[0], sourceName: "S",
+                        sourceURL: URL(string: "https://example.com/s.json")!,
+                        installed: installed)
+    }
+
+    func testDerivedFieldsPrecomputed() throws {
+        let entry = try makeEntry(installedVersion: "1.0")
+        XCTAssertEqual(entry.latestVersion?.version, "2.0")
+        XCTAssertEqual(entry.versionsDescending.map(\.version), ["2.0", "1.0"])
+        XCTAssertEqual(entry.categoryName, "工具")
+        XCTAssertEqual(entry.downloadURL?.absoluteString,
+                       "https://example.com/apps/demo-2.0.ipa")
+        XCTAssertEqual(entry.iconURL?.absoluteString,
+                       "https://example.com/icons/demo.png")
+        XCTAssertEqual(entry.rawUpdateInfo?.latestVersion, "2.0")
+        XCTAssertEqual(entry.updateInfo?.installedVersion, "1.0")
+        XCTAssertTrue(entry.searchHaystack.contains("demo"))
+        XCTAssertTrue(entry.searchHaystack.contains("com.example.demo"))
+        XCTAssertTrue(entry.metaText.contains("iOS 16.0+"))
+        XCTAssertTrue(entry.metaText.contains("S"))
+        XCTAssertNotNil(entry.latestReleaseDate)
+        XCTAssertEqual(entry.latestSize, 2_500_000)
+        XCTAssertNotNil(entry.formattedSize)
+        XCTAssertNotNil(entry.formattedDate)
+    }
+
+    func testInstalledMutationRecomputesRawUpdateInfo() throws {
+        var entry = try makeEntry(installedVersion: "1.0")
+        XCTAssertNotNil(entry.rawUpdateInfo)
+        entry.installed = InstalledApp(
+            bundleIdentifier: "com.example.demo", name: "Demo",
+            version: "2.0", buildVersion: "5", bundlePath: "/tmp/Demo.app")
+        XCTAssertNil(entry.rawUpdateInfo)
+        XCTAssertNil(entry.updateInfo)
+        entry.installed = nil
+        XCTAssertNil(entry.rawUpdateInfo)
+        XCTAssertFalse(entry.isInstalled)
+    }
+
+    func testEntryEqualityForSkipRepublish() throws {
+        let a = try makeEntry(installedVersion: "1.0")
+        let b = try makeEntry(installedVersion: "1.0")
+        XCTAssertEqual(a, b)
+        var c = b
+        c.isFavorite = true
+        XCTAssertNotEqual(a, c)
+    }
+
+    func testFormatHelpers() {
+        XCTAssertEqual(AppEntry.formatSize(512), "512 B")
+        XCTAssertTrue(AppEntry.formatSize(2_500_000).hasSuffix("MB"))
+        XCTAssertEqual(AppEntry.localizedCategory("games"), "游戏")
+        XCTAssertEqual(AppEntry.localizedCategory("Custom"), "Custom")
+        XCTAssertNil(AppEntry.localizedCategory("  "))
+        XCTAssertNil(AppEntry.localizedCategory(nil))
+    }
+
+    func testContentHashUnchangedDetection() {
+        let hash = SourceCacheLogic.contentHash(Data("{\"apps\":[]}".utf8))
+        XCTAssertEqual(hash.count, 64)
+        XCTAssertTrue(SourceCacheLogic.isUnchanged(cachedHash: hash,
+                                                   newHash: hash))
+        XCTAssertFalse(SourceCacheLogic.isUnchanged(
+            cachedHash: hash,
+            newHash: SourceCacheLogic.contentHash(Data("{\"apps\":[1]}".utf8))))
+        XCTAssertFalse(SourceCacheLogic.isUnchanged(cachedHash: nil,
+                                                    newHash: hash))
+        XCTAssertFalse(SourceCacheLogic.isUnchanged(cachedHash: "",
+                                                    newHash: hash))
+    }
+}
