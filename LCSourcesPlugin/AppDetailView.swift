@@ -3,7 +3,14 @@ import UIKit
 
 struct AppDetailView: View {
     let entry: AppEntry
+    @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
+
+    /// Live copy from AppState (same id), so installed status in this
+    /// sheet updates when the post-install auto-refresh re-matches.
+    private var currentEntry: AppEntry {
+        state.entries.first { $0.id == entry.id } ?? entry
+    }
     @State private var copied = false
     @State private var showInstallFailure = false
     @State private var screenshotSelection: ScreenshotSelection?
@@ -20,13 +27,13 @@ struct AppDetailView: View {
                         chipsRow
                     }
                     installButtons
-                    if !entry.screenshotURLs.isEmpty {
+                    if !currentEntry.screenshotURLs.isEmpty {
                         section("截图") {
                             screenshotsCarousel
                         }
                     }
-                    if let introduction = entry.introduction,
-                       introduction != entry.app.subtitle {
+                    if let introduction = currentEntry.introduction,
+                       introduction != currentEntry.app.subtitle {
                         section("简介") {
                             Text(introduction)
                                 .font(.body)
@@ -36,17 +43,17 @@ struct AppDetailView: View {
                     }
                     section("信息") {
                         VStack(spacing: 0) {
-                            infoRow("来源源", entry.sourceName)
-                            infoRow("Bundle ID", entry.app.bundleIdentifier)
-                            if let category = entry.categoryName {
+                            infoRow("来源源", currentEntry.sourceName)
+                            infoRow("Bundle ID", currentEntry.app.bundleIdentifier)
+                            if let category = currentEntry.categoryName {
                                 infoRow("分类", category)
                             }
-                            if let version = entry.latestVersion {
+                            if let version = currentEntry.latestVersion {
                                 infoRow("最新版本", versionText(version))
                                 if let date = version.date {
                                     infoRow("发布日期", date.formatted(date: .abbreviated, time: .omitted))
                                 }
-                                if let size = entry.formattedSize {
+                                if let size = currentEntry.formattedSize {
                                     infoRow("大小", size)
                                 }
                                 if let minOS = version.minOSVersion {
@@ -64,7 +71,7 @@ struct AppDetailView: View {
                 .padding(16)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(entry.app.name)
+            .navigationTitle(currentEntry.app.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -72,7 +79,7 @@ struct AppDetailView: View {
                 }
             }
             .fullScreenCover(item: $screenshotSelection) { selection in
-                ScreenshotViewer(urls: entry.screenshotURLs,
+                ScreenshotViewer(urls: currentEntry.screenshotURLs,
                                  initialIndex: selection.id)
             }
             .sheet(item: $shareItem) { item in
@@ -89,7 +96,7 @@ struct AppDetailView: View {
             }
             .alert("无法调起安装", isPresented: $showInstallFailure) {
                 Button("复制下载链接") {
-                    if let downloadURL = entry.downloadURL {
+                    if let downloadURL = currentEntry.downloadURL {
                         UIPasteboard.general.string = downloadURL.absoluteString
                         copied = true
                     }
@@ -103,24 +110,24 @@ struct AppDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 16) {
-            AppIcon(url: entry.iconURL, size: 88)
+            AppIcon(url: currentEntry.iconURL, size: 88)
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.app.developerName ?? entry.sourceName)
+                Text(currentEntry.app.developerName ?? currentEntry.sourceName)
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
-                Text(entry.app.name)
+                Text(currentEntry.app.name)
                     .font(.largeTitle)
                     .fontWeight(.bold)
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
-                if let subtitle = entry.app.subtitle, !subtitle.isEmpty {
+                if let subtitle = currentEntry.app.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.body)
                         .foregroundStyle(.secondary)
                 }
-                if let update = entry.updateInfo {
+                if let update = currentEntry.updateInfo {
                     Label("可更新 \(update.installedVersion) → \(update.latestVersion)",
                           systemImage: "arrow.up.circle.fill")
                         .font(.caption)
@@ -135,19 +142,19 @@ struct AppDetailView: View {
 
     private var infoChips: [(text: String, isAccent: Bool)] {
         var chips: [(text: String, isAccent: Bool)] = []
-        if let category = entry.categoryName {
+        if let category = currentEntry.categoryName {
             chips.append((text: category, isAccent: true))
         }
-        if let version = entry.latestVersion {
+        if let version = currentEntry.latestVersion {
             chips.append((text: "v\(version.version)", isAccent: false))
             if let minOS = version.minOSVersion, !minOS.isEmpty {
                 chips.append((text: "iOS \(minOS)+", isAccent: false))
             }
         }
-        if let size = entry.formattedSize {
+        if let size = currentEntry.formattedSize {
             chips.append((text: size, isAccent: false))
         }
-        if let date = entry.formattedDate {
+        if let date = currentEntry.formattedDate {
             chips.append((text: "更新于 \(date)", isAccent: false))
         }
         return chips
@@ -177,7 +184,11 @@ struct AppDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button {
-                    if let downloadURL = entry.downloadURL {
+                    if let downloadURL = currentEntry.downloadURL {
+                        state.noteInstallLaunched(
+                            bundleIdentifier: currentEntry.app.bundleIdentifier,
+                            expectedVersion: currentEntry.latestVersion?.version,
+                            expectedBuildVersion: currentEntry.latestVersion?.buildVersion)
                         InstallLauncher.launch(downloadURL: downloadURL) {
                             showInstallFailure = true
                         }
@@ -189,16 +200,16 @@ struct AppDetailView: View {
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(entry.downloadURL == nil
+                        .background(currentEntry.downloadURL == nil
                                         ? Color.secondary.opacity(0.4)
                                         : Color.accentColor,
                                     in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
-                .disabled(entry.downloadURL == nil)
+                .disabled(currentEntry.downloadURL == nil)
 
                 Button {
-                    if let downloadURL = entry.downloadURL {
+                    if let downloadURL = currentEntry.downloadURL {
                         UIPasteboard.general.string = downloadURL.absoluteString
                         copied = true
                     }
@@ -214,7 +225,7 @@ struct AppDetailView: View {
                                     in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
-                .disabled(entry.downloadURL == nil)
+                .disabled(currentEntry.downloadURL == nil)
             }
 
             // Fallback that also works when this app runs normally
@@ -241,9 +252,9 @@ struct AppDetailView: View {
                             in: RoundedRectangle(cornerRadius: 14))
             }
             .buttonStyle(.plain)
-            .disabled(entry.downloadURL == nil || isDownloadingIPA)
+            .disabled(currentEntry.downloadURL == nil || isDownloadingIPA)
 
-            if entry.downloadURL == nil {
+            if currentEntry.downloadURL == nil {
                 Text("该源未提供此 App 的下载链接。")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -251,15 +262,15 @@ struct AppDetailView: View {
     }
 
     private var primaryButtonTitle: String {
-        if entry.updateInfo != nil { return "更新" }
-        if entry.isInstalled { return "重新安装" }
+        if currentEntry.updateInfo != nil { return "更新" }
+        if currentEntry.isInstalled { return "重新安装" }
         return "+ 安装"
     }
 
     private func downloadIPA() {
-        guard let downloadURL = entry.downloadURL, !isDownloadingIPA else { return }
+        guard let downloadURL = currentEntry.downloadURL, !isDownloadingIPA else { return }
         isDownloadingIPA = true
-        let fallbackName = "\(entry.app.name)-\(entry.latestVersion?.version ?? "latest").ipa"
+        let fallbackName = "\(currentEntry.app.name)-\(currentEntry.latestVersion?.version ?? "latest").ipa"
         Task {
             do {
                 let (tempURL, response) = try await URLSession.shared.download(from: downloadURL)
@@ -280,6 +291,10 @@ struct AppDetailView: View {
                 try FileManager.default.moveItem(at: tempURL, to: destination)
                 await MainActor.run {
                     isDownloadingIPA = false
+                    state.noteInstallLaunched(
+                        bundleIdentifier: currentEntry.app.bundleIdentifier,
+                        expectedVersion: currentEntry.latestVersion?.version,
+                        expectedBuildVersion: currentEntry.latestVersion?.buildVersion)
                     shareItem = ShareItem(url: destination)
                 }
             } catch {
@@ -303,7 +318,7 @@ struct AppDetailView: View {
     private var screenshotsCarousel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
-                ForEach(Array(entry.screenshotURLs.enumerated()),
+                ForEach(Array(currentEntry.screenshotURLs.enumerated()),
                         id: \.offset) { index, url in
                     Button {
                         screenshotSelection = ScreenshotSelection(id: index)
@@ -335,11 +350,11 @@ struct AppDetailView: View {
     }
 
     private var installedText: String {
-        guard let installed = entry.installed else { return "未安装" }
+        guard let installed = currentEntry.installed else { return "未安装" }
         var text = "已安装"
         if let version = installed.version { text += " \(version)" }
         if let build = installed.buildVersion { text += " (\(build))" }
-        if entry.updateInfo != nil { text += "，有新版本可用" }
+        if currentEntry.updateInfo != nil { text += "，有新版本可用" }
         return text
     }
 
