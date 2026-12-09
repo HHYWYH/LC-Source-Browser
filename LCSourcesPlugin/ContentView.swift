@@ -6,6 +6,7 @@ struct ContentView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.openURL) private var openURL
     @State private var showingInstallGuide = false
+    @State private var showingInstalledDiagnostics = false
     @State private var installFailureEntry: AppEntry?
     @State private var searchText = ""
     @State private var selectedSource: String? // nil = all sources
@@ -50,8 +51,18 @@ struct ContentView: View {
             }
     }
 
+    /// Sentinel selection for the leading "已安装" chip (not a real category).
+    private static let installedCategory = "__installed__"
+
+    private var installedCount: Int {
+        baseEntries.filter(\.isInstalled).count
+    }
+
     private var filteredEntries: [AppEntry] {
         guard let selectedCategory else { return baseEntries }
+        if selectedCategory == Self.installedCategory {
+            return baseEntries.filter(\.isInstalled)
+        }
         return baseEntries.filter { $0.categoryName == selectedCategory }
     }
 
@@ -59,6 +70,14 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 filterBar
+                if state.installedAppsFromCache {
+                    Text("已安装列表包含上次在主 LiveContainer 同步的缓存，在主 LiveContainer 打开一次可刷新")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.bottom, 4)
+                }
                 if state.sourceURLsFromCache {
                     Text("源列表来自上次同步（副实例无法直接读取主 LC 源）")
                         .font(.caption)
@@ -67,7 +86,7 @@ struct ContentView: View {
                         .padding(.horizontal)
                         .padding(.bottom, 4)
                 }
-                if !categoryCounts.isEmpty {
+                if !baseEntries.isEmpty {
                     categoryChips
                 }
                 content
@@ -108,6 +127,11 @@ struct ContentView: View {
                         }
                         Divider()
                         Button {
+                            showingInstalledDiagnostics = true
+                        } label: {
+                            Label("已安装识别诊断", systemImage: "stethoscope")
+                        }
+                        Button {
                             showingInstallGuide = true
                         } label: {
                             Label("安装使用说明", systemImage: "arrow.up.forward.app")
@@ -130,6 +154,9 @@ struct ContentView: View {
                     }
                     .disabled(state.isLoading)
                 }
+            }
+            .sheet(isPresented: $showingInstalledDiagnostics) {
+                InstalledDiagnosticsView()
             }
             .sheet(item: $selectedEntry) { entry in
                 AppDetailView(entry: entry)
@@ -209,6 +236,10 @@ struct ContentView: View {
     private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                categoryChip(title: "已安装", count: installedCount,
+                             isSelected: selectedCategory == Self.installedCategory) {
+                    selectedCategory = Self.installedCategory
+                }
                 categoryChip(title: "全部", count: baseEntries.count,
                              isSelected: selectedCategory == nil) {
                     selectedCategory = nil
@@ -535,5 +566,92 @@ struct AddSourceView: View {
             }
         }
         .presentationDetents([.medium])
+    }
+}
+
+struct InstalledDiagnosticsView: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("识别概况") {
+                    LabeledContent("本次扫描识别", value: "\(state.scannedInstalledCount) 个")
+                    LabeledContent("缓存补充", value: "\(state.cachedInstalledCount) 个")
+                    LabeledContent("已安装合计", value: "\(state.installedApps.count) 个")
+                    Text("若有 App 未被识别为已安装，请把下方列表与缺失的 App 名称反馈给作者。若在副 LiveContainer 中打开，请先在主 LiveContainer 打开一次本 App 同步已安装缓存。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("路径诊断") {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("App Group 路径").font(.headline)
+                        Text(state.appGroupPath ?? "未解析到（LCSharedUtils 不可用）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    ForEach(state.scanLocations, id: \.path) { location in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(location.exists
+                                 ? "扫描到 \(location.count) 个"
+                                 : "目录不存在")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                            Text(location.path)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                Section("已识别的已安装 App") {
+                    if state.installedApps.isEmpty {
+                        Text("未识别到任何已安装 App")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(state.installedApps, id: \.bundlePath) { app in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(app.name).font(.headline)
+                            Text(versionLine(app))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Text(app.bundleIdentifier)
+                                .font(.caption)
+                                .textSelection(.enabled)
+                            let aliases = app.allBundleIdentifiers
+                                .filter { BundleID.normalized($0)
+                                    != BundleID.normalized(app.bundleIdentifier) }
+                            if !aliases.isEmpty {
+                                Text("别名：\(aliases.joined(separator: ", "))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            Text(app.bundlePath)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .navigationTitle("已安装识别诊断")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func versionLine(_ app: InstalledApp) -> String {
+        var parts: [String] = []
+        if let version = app.version { parts.append("版本 \(version)") }
+        if let build = app.buildVersion { parts.append("构建 \(build)") }
+        return parts.isEmpty ? "版本未知" : parts.joined(separator: " · ")
     }
 }
