@@ -1,0 +1,57 @@
+{
+    "apps": [
+        {
+            "bundleIdentifier": "com.example.demo",
+            "category": "utilities",
+            "developerName": "Example Developer",
+            "iconURL": "https://example.com/icons/demo.png",
+            "localizedDescription": "这是一个示例程序介绍。点击列表中的 App 后，这里会显示在详情页的「程序介绍」区域。",
+            "name": "示例 App（versions 数组）",
+            "screenshots": [
+                {
+                    "imageURL": "https://example.com/screenshots/demo-1.png"
+                },
+                "https://example.com/screenshots/demo-2.png"
+            ],
+            "subtitle": "演示新版源格式",
+            "versions": [
+                {
+                    "buildVersion": "20",
+                    "date": "2026-02-01T00:00:00Z",
+                    "downloadURL": "https://example.com/apps/demo-1.1.0.ipa",
+                    "localizedDescription": "修复已知问题。",
+                    "minOSVersion": "16.0",
+                    "size": 2048000,
+                    "version": "1.1.0"
+                },
+                {
+                    "buildVersion": "10",
+                    "date": "2026-01-01T00:00:00Z",
+                    "downloadURL": "https://example.com/apps/demo-1.0.0.ipa",
+                    "minOSVersion": "16.0",
+                    "size": 1024000,
+                    "version": "1.0.0"
+                }
+            ]
+        },
+        {
+            "bundleIdentifier": "com.example.legacy",
+            "category": "entertainment",
+            "developerName": "Example Developer",
+            "downloadURL": "https://example.com/apps/legacy-3.2.1.ipa",
+            "iconURL": "https://example.com/icons/legacy.png",
+            "localizedDescription": "这个 App 使用 legacy 顶层 version/downloadURL 字段，同样可以被解析。",
+            "name": "示例 App（legacy 格式）",
+            "screenshots": [
+                "https://example.com/screenshots/legacy-1.png"
+            ],
+            "size": 4096000,
+            "subtitle": "演示旧版源格式",
+            "version": "3.2.1",
+            "versionDate": "2025-12-01",
+            "versionDescription": "Legacy 格式的版本说明。"
+        }
+    ],
+    "identifier": "com.jhon.sample-source",
+    "name": "示例源"
+}
