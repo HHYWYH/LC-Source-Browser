@@ -1,0 +1,331 @@
+import Foundation
+
+// MARK: - AltStore source models
+
+struct AltStoreSource: Decodable, Sendable {
+    var name: String?
+    var identifier: String?
+    var apps: [SourceApp]
+
+    enum CodingKeys: String, CodingKey { case name, identifier, apps }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        identifier = try c.decodeIfPresent(String.self, forKey: .identifier)
+        apps = try c.decodeIfPresent([SourceApp].self, forKey: .apps) ?? []
+    }
+}
+
+struct AppVersion: Decodable, Sendable, Hashable {
+    var version: String
+    var buildVersion: String?
+    var dateString: String?
+    var localizedDescription: String?
+    var downloadURLString: String?
+    var size: Int64?
+    var minOSVersion: String?
+
+    enum CodingKeys: String, CodingKey {
+        case version, buildVersion, date, versionDate, releaseDate, localizedDescription
+        case versionDescription, downloadURL, size, minOSVersion
+    }
+
+    init(version: String, buildVersion: String? = nil, dateString: String? = nil,
+         localizedDescription: String? = nil, downloadURLString: String? = nil,
+         size: Int64? = nil, minOSVersion: String? = nil) {
+        self.version = version
+        self.buildVersion = buildVersion
+        self.dateString = dateString
+        self.localizedDescription = localizedDescription
+        self.downloadURLString = downloadURLString
+        self.size = size
+        self.minOSVersion = minOSVersion
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = Flexible.decodeString(c, .version) ?? "0"
+        buildVersion = Flexible.decodeString(c, .buildVersion)
+        dateString = Flexible.decodeString(c, .releaseDate)
+            ?? Flexible.decodeString(c, .date) ?? Flexible.decodeString(c, .versionDate)
+        localizedDescription = Flexible.decodeString(c, .localizedDescription)
+            ?? Flexible.decodeString(c, .versionDescription)
+        downloadURLString = Flexible.decodeString(c, .downloadURL)
+        size = Flexible.decodeInt64(c, .size)
+        minOSVersion = Flexible.decodeString(c, .minOSVersion)
+    }
+
+    var date: Date? { DateParsing.parse(dateString) }
+}
+
+struct SourceApp: Decodable, Sendable {
+    var name: String
+    var bundleIdentifier: String
+    var developerName: String?
+    var subtitle: String?
+    var localizedDescription: String?
+    var iconURLString: String?
+    var category: String?
+    var screenshotURLStrings: [String]
+    var versions: [AppVersion]
+
+    enum CodingKeys: String, CodingKey {
+        case name, bundleIdentifier, developerName, subtitle, localizedDescription
+        case iconURL, category, screenshots, versions
+        // Legacy (pre-versions) fields
+        case version, buildVersion, versionDate, date, releaseDate, versionDescription
+        case downloadURL, size, minOSVersion
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = Flexible.decodeString(c, .name) ?? "未知 App"
+        bundleIdentifier = Flexible.decodeString(c, .bundleIdentifier) ?? ""
+        developerName = Flexible.decodeString(c, .developerName)
+        subtitle = Flexible.decodeString(c, .subtitle)
+        localizedDescription = Flexible.decodeString(c, .localizedDescription)
+        iconURLString = Flexible.decodeString(c, .iconURL)
+        category = Flexible.decodeString(c, .category)
+        screenshotURLStrings = Self.decodeScreenshots(c)
+        let versionsOrNil = (try? c.decodeIfPresent([AppVersion].self, forKey: .versions)) ?? nil
+        var decodedVersions = versionsOrNil ?? []
+        if decodedVersions.isEmpty, let legacyVersion = Flexible.decodeString(c, .version) {
+            decodedVersions = [AppVersion(
+                version: legacyVersion,
+                buildVersion: Flexible.decodeString(c, .buildVersion),
+                dateString: Flexible.decodeString(c, .releaseDate)
+                    ?? Flexible.decodeString(c, .versionDate) ?? Flexible.decodeString(c, .date),
+                localizedDescription: Flexible.decodeString(c, .versionDescription),
+                downloadURLString: Flexible.decodeString(c, .downloadURL),
+                size: Flexible.decodeInt64(c, .size),
+                minOSVersion: Flexible.decodeString(c, .minOSVersion)
+            )]
+        }
+        versions = decodedVersions
+    }
+
+    /// Screenshots may be ["https://…"], [{"imageURL": "https://…"}, …],
+    /// or AltStore's device-keyed form {"iphone": […], "ipad": […]}.
+    private static func decodeScreenshots(_ c: KeyedDecodingContainer<CodingKeys>) -> [String] {
+        guard c.contains(.screenshots) else { return [] }
+        struct Shot: Decodable {
+            var imageURL: String?
+            var url: String?
+        }
+        struct AnyShot: Decodable {
+            var value: String?
+            init(from decoder: Decoder) throws {
+                if let s = try? decoder.singleValueContainer().decode(String.self) {
+                    value = s
+                } else if let shot = try? Shot(from: decoder) {
+                    value = shot.imageURL ?? shot.url
+                } else {
+                    value = nil
+                }
+            }
+        }
+        if let byDevice = try? c.decode([String: [AnyShot]].self, forKey: .screenshots) {
+            // iPhone shots first, then any other device class, de-duplicated.
+            var seen = Set<String>()
+            var result: [String] = []
+            for key in ["iphone", "ipad"] + byDevice.keys.sorted() {
+                for shot in byDevice[key] ?? [] {
+                    if let value = shot.value, seen.insert(value).inserted {
+                        result.append(value)
+                    }
+                }
+            }
+            return result
+        }
+        if let strings = try? c.decode([String].self, forKey: .screenshots) {
+            return strings
+        }
+        if let objects = try? c.decode([Shot].self, forKey: .screenshots) {
+            return objects.compactMap { $0.imageURL ?? $0.url }
+        }
+        // Mixed arrays: decode element-by-element, skipping anything unusable.
+        if let mixed = try? c.decode([AnyShot].self, forKey: .screenshots) {
+            return mixed.compactMap(\.value)
+        }
+        return []
+    }
+
+    /// Highest version in the source (version first, then buildVersion).
+    var latestVersion: AppVersion? {
+        versions.max { VersionComparator.compareVersions($0, $1) == .orderedAscending }
+    }
+}
+
+// MARK: - Installed apps
+
+struct InstalledApp: Sendable, Hashable {
+    var bundleIdentifier: String
+    var name: String
+    var version: String?
+    var buildVersion: String?
+    var bundlePath: String
+}
+
+// MARK: - Flattened list entry (one app from one source)
+
+struct AppEntry: Identifiable, Sendable {
+    var id: String
+    var app: SourceApp
+    var sourceName: String
+    var sourceURL: URL
+    var installed: InstalledApp?
+
+    init(app: SourceApp, sourceName: String, sourceURL: URL, installed: InstalledApp?,
+         occurrence: Int = 0) {
+        // occurrence keeps ids unique when one source lists the same app twice.
+        self.id = "\(sourceURL.absoluteString)|\(app.bundleIdentifier)|\(app.name)|\(occurrence)"
+        self.app = app
+        self.sourceName = sourceName
+        self.sourceURL = sourceURL
+        self.installed = installed
+    }
+
+    var latestVersion: AppVersion? { app.latestVersion }
+
+    var iconURL: URL? { URLResolving.resolve(app.iconURLString, relativeTo: sourceURL) }
+    var screenshotURLs: [URL] {
+        app.screenshotURLStrings.compactMap { URLResolving.resolve($0, relativeTo: sourceURL) }
+    }
+    var downloadURL: URL? {
+        URLResolving.resolve(latestVersion?.downloadURLString, relativeTo: sourceURL)
+    }
+
+    /// Program introduction: app-level description first, then the version's.
+    var introduction: String? {
+        if let text = app.localizedDescription, !text.isEmpty { return text }
+        if let text = latestVersion?.localizedDescription, !text.isEmpty { return text }
+        return app.subtitle
+    }
+
+    /// One- or two-line summary for list cards: subtitle first.
+    var shortDescription: String? {
+        if let text = app.subtitle, !text.isEmpty { return text }
+        return introduction
+    }
+
+    /// Display category: common AltStore category keys localized to Chinese,
+    /// anything else shown as the source provided it.
+    var categoryName: String? {
+        guard let raw = app.category?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        let localized: [String: String] = [
+            "utilities": "工具", "utility": "工具", "tools": "工具",
+            "games": "游戏", "game": "游戏",
+            "entertainment": "娱乐",
+            "social": "社交", "social-networking": "社交",
+            "photo-video": "照片与视频", "photo & video": "照片与视频",
+            "photography": "照片与视频",
+            "productivity": "效率",
+            "developer": "开发者", "developer-tools": "开发者",
+            "lifestyle": "生活", "education": "教育", "finance": "财务",
+            "health-fitness": "健康健美", "health & fitness": "健康健美",
+            "music": "音乐", "news": "新闻", "reference": "参考",
+            "sports": "体育", "travel": "旅游", "weather": "天气",
+            "business": "商务", "graphics-design": "图形与设计",
+            "food-drink": "美食佳饮", "food & drink": "美食佳饮",
+            "kids": "儿童", "shopping": "购物", "stickers": "贴纸",
+            "navigation": "导航", "medical": "医疗", "books": "图书",
+        ]
+        return localized[raw.lowercased()] ?? raw
+    }
+
+    var formattedSize: String? {
+        guard let size = latestVersion?.size else { return nil }
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    var formattedDate: String? {
+        guard let date = latestVersion?.date else { return nil }
+        return date.formatted(.dateTime.year().month().day())
+    }
+
+    /// livecontainer://install?url=<percent-encoded downloadURL>
+    var installDeepLink: URL? {
+        guard let downloadURL else { return nil }
+        var components = URLComponents()
+        components.scheme = "livecontainer"
+        components.host = "install"
+        components.queryItems = [URLQueryItem(name: "url", value: downloadURL.absoluteString)]
+        return components.url
+    }
+
+    var isInstalled: Bool { installed != nil }
+
+    /// Non-nil when the source offers something newer than what is installed.
+    var updateInfo: UpdateInfo? {
+        guard let installed, let installedVersion = installed.version,
+              let latest = latestVersion else { return nil }
+        let order = VersionComparator.compare(installedVersion, latest.version)
+        if order == .orderedAscending {
+            return UpdateInfo(installedVersion: installedVersion, latestVersion: latest.version,
+                              latestBuildVersion: latest.buildVersion)
+        }
+        if order == .orderedSame,
+           VersionComparator.compareBuild(installed.buildVersion, latest.buildVersion) == .orderedAscending {
+            return UpdateInfo(installedVersion: installedVersion, latestVersion: latest.version,
+                              latestBuildVersion: latest.buildVersion)
+        }
+        return nil
+    }
+}
+
+struct UpdateInfo: Sendable, Hashable {
+    var installedVersion: String
+    var latestVersion: String
+    var latestBuildVersion: String?
+}
+
+// MARK: - Helpers
+
+enum URLResolving {
+    static func resolve(_ string: String?, relativeTo base: URL) -> URL? {
+        guard let string, !string.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        if let absolute = URL(string: string), absolute.scheme != nil { return absolute }
+        return URL(string: string, relativeTo: base)?.absoluteURL
+    }
+}
+
+enum DateParsing {
+    static func parse(_ string: String?) -> Date? {
+        guard let string, !string.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: string) { return date }
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: string) { return date }
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            if let date = formatter.date(from: string) { return date }
+        }
+        return nil
+    }
+}
+
+/// Tolerant scalar decoding: sources in the wild use both numbers and strings.
+enum Flexible {
+    static func decodeString<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> String? {
+        if let value = try? c.decodeIfPresent(String.self, forKey: key) { return value }
+        if let value = try? c.decodeIfPresent(Int.self, forKey: key) { return String(value) }
+        if let value = try? c.decodeIfPresent(Double.self, forKey: key) {
+            return value == value.rounded() ? String(Int(value)) : String(value)
+        }
+        return nil
+    }
+
+    static func decodeInt64<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int64? {
+        if let value = try? c.decodeIfPresent(Int64.self, forKey: key) { return value }
+        if let value = try? c.decodeIfPresent(Double.self, forKey: key) { return Int64(value) }
+        if let value = try? c.decodeIfPresent(String.self, forKey: key) { return Int64(value) }
+        return nil
+    }
+}
