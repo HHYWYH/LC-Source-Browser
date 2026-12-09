@@ -1,0 +1,158 @@
+import XCTest
+@testable import LCSourcesPlugin
+
+final class VersionComparatorTests: XCTestCase {
+    func testNumericSegments() {
+        XCTAssertEqual(VersionComparator.compare("1.9.0", "1.10.0"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compare("2.0", "1.99.99"), .orderedDescending)
+        XCTAssertEqual(VersionComparator.compare("1.0", "1.0.0"), .orderedSame)
+        XCTAssertEqual(VersionComparator.compare("1.0", "1.0.1"), .orderedAscending)
+    }
+
+    func testLeadingVAndSeparators() {
+        XCTAssertEqual(VersionComparator.compare("v1.2.3", "1.2.3"), .orderedSame)
+        XCTAssertEqual(VersionComparator.compare("1.2-3", "1.2.4"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compare("1_2", "1.10"), .orderedAscending)
+    }
+
+    func testNonNumericSegments() {
+        XCTAssertEqual(VersionComparator.compare("1.0a", "1.0b"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compare("1.0-beta", "1.0"), .orderedDescending)
+    }
+
+    func testBuildComparison() {
+        XCTAssertEqual(VersionComparator.compareBuild("100", "200"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compareBuild(nil, "1"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compareBuild("5", "5"), .orderedSame)
+    }
+}
+
+final class SourceDecodingTests: XCTestCase {
+    private func decode(_ json: String) throws -> AltStoreSource {
+        try JSONDecoder().decode(AltStoreSource.self, from: Data(json.utf8))
+    }
+
+    func testVersionsArrayAndScreenshotObjects() throws {
+        let source = try decode("""
+        {
+          "name": "Demo Source",
+          "identifier": "com.example.source",
+          "apps": [{
+            "name": "Demo",
+            "bundleIdentifier": "com.example.demo",
+            "developerName": "Example",
+            "localizedDescription": "Intro",
+            "iconURL": "icons/demo.png",
+            "screenshots": [{"imageURL": "shots/1.png"}, "shots/2.png"],
+            "versions": [
+              {"version": "1.0", "buildVersion": "10", "date": "2026-01-01",
+               "downloadURL": "https://example.com/demo-1.0.ipa", "size": 1024},
+              {"version": "1.1", "buildVersion": 20, "versionDate": "2026-02-01T00:00:00Z",
+               "localizedDescription": "What is new",
+               "downloadURL": "apps/demo-1.1.ipa", "size": "2048"}
+            ]
+          }]
+        }
+        """)
+        let app = try XCTUnwrap(source.apps.first)
+        XCTAssertEqual(app.screenshotURLStrings, ["shots/1.png", "shots/2.png"])
+        XCTAssertEqual(app.latestVersion?.version, "1.1")
+        XCTAssertEqual(app.latestVersion?.buildVersion, "20")
+        XCTAssertEqual(app.latestVersion?.size, 2048)
+        XCTAssertNotNil(app.latestVersion?.date)
+
+        let entry = AppEntry(
+            app: app, sourceName: "Demo Source",
+            sourceURL: URL(string: "https://example.com/source.json")!, installed: nil)
+        XCTAssertEqual(entry.iconURL?.absoluteString, "https://example.com/icons/demo.png")
+        XCTAssertEqual(entry.downloadURL?.absoluteString, "https://example.com/apps/demo-1.1.ipa")
+        XCTAssertEqual(entry.introduction, "Intro")
+    }
+
+    func testLegacyFormat() throws {
+        let source = try decode("""
+        {
+          "name": "Legacy",
+          "apps": [{
+            "name": "Old App",
+            "bundleIdentifier": "com.example.old",
+            "version": "3.2.1",
+            "versionDate": "2025-12-01",
+            "versionDescription": "Legacy notes",
+            "downloadURL": "https://example.com/old.ipa",
+            "size": 4096
+          }]
+        }
+        """)
+        let app = try XCTUnwrap(source.apps.first)
+        XCTAssertEqual(app.latestVersion?.version, "3.2.1")
+        XCTAssertEqual(app.latestVersion?.localizedDescription, "Legacy notes")
+        XCTAssertEqual(app.latestVersion?.size, 4096)
+    }
+
+    func testReleaseDateAndDeviceKeyedScreenshots() throws {
+        let source = try decode("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a",
+          "screenshots": {"iphone": ["shots/phone.png"],
+                           "ipad": [{"imageURL": "shots/pad.png"}, "shots/phone.png"]},
+          "versions": [{"version": "1.0", "releaseDate": "2026-03-04T05:06:07Z",
+                         "downloadURL": "https://example.com/a.ipa"}]}]}
+        """)
+        let app = try XCTUnwrap(source.apps.first)
+        XCTAssertEqual(app.screenshotURLStrings, ["shots/phone.png", "shots/pad.png"])
+        XCTAssertNotNil(app.latestVersion?.date)
+    }
+
+    func testLatestPicksHighestNotFirst() throws {
+        let source = try decode("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a", "versions": [
+          {"version": "2.0", "buildVersion": "1"},
+          {"version": "1.9", "buildVersion": "999"},
+          {"version": "2.0", "buildVersion": "2"}
+        ]}]}
+        """)
+        XCTAssertEqual(source.apps.first?.latestVersion?.buildVersion, "2")
+    }
+}
+
+final class UpdateDetectionTests: XCTestCase {
+    private func entry(installedVersion: String?, installedBuild: String? = nil,
+                       sourceVersion: String, sourceBuild: String? = nil) throws -> AppEntry {
+        let buildField = sourceBuild.map { ", \"buildVersion\": \"\($0)\"" } ?? ""
+        let json = """
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a", "versions": [
+          {"version": "\(sourceVersion)"\(buildField),
+           "downloadURL": "https://example.com/a.ipa"}
+        ]}]}
+        """
+        let source = try JSONDecoder().decode(AltStoreSource.self, from: Data(json.utf8))
+        let installed = installedVersion.map {
+            InstalledApp(bundleIdentifier: "com.example.a", name: "A",
+                         version: $0, buildVersion: installedBuild, bundlePath: "/tmp/A.app")
+        }
+        return AppEntry(app: source.apps[0], sourceName: "S",
+                        sourceURL: URL(string: "https://example.com/s.json")!,
+                        installed: installed)
+    }
+
+    func testNewerVersionIsUpdate() throws {
+        let entry = try entry(installedVersion: "1.9", sourceVersion: "1.10")
+        XCTAssertEqual(entry.updateInfo?.latestVersion, "1.10")
+    }
+
+    func testSameVersionHigherBuildIsUpdate() throws {
+        let entry = try entry(installedVersion: "1.0", installedBuild: "10",
+                              sourceVersion: "1.0", sourceBuild: "11")
+        XCTAssertNotNil(entry.updateInfo)
+    }
+
+    func testSameOrOlderIsNotUpdate() throws {
+        XCTAssertNil(try entry(installedVersion: "1.0", installedBuild: "10",
+                               sourceVersion: "1.0", sourceBuild: "10").updateInfo)
+        XCTAssertNil(try entry(installedVersion: "2.0", sourceVersion: "1.0").updateInfo)
+    }
+
+    func testNotInstalledIsNotUpdate() throws {
+        XCTAssertNil(try entry(installedVersion: nil, sourceVersion: "9.9").updateInfo)
+    }
+}
