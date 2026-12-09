@@ -31,8 +31,7 @@ enum InstallLauncher {
     推荐：在主 LiveContainer 里长按「源浏览器」→ 多任务（Multitask）启动，源可直接读取，点「安装/更新」可调起主 LiveContainer 安装。\
     也可以先在主 LiveContainer 里打开一次本 App 同步源列表，再把「源浏览器」转换为共享 App（Shared App）后从副 LiveContainer（灰色图标）启动，点安装同样调起主 LiveContainer；但副实例里只能看到共享的已安装 App，私有 App 可能不显示。\
     若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 只会提示重启安装且不会排队，清除后台重启后也不会执行安装，无法用深链安装；此时请改用多任务启动，或在 App 详情页点「下载 IPA 并分享安装」，下载后在分享菜单里选择 LiveContainer。\
-    安装只能由主 LiveContainer 完成，副 LiveContainer 只能启动 App、不能安装。\
-    想退出本 App 回到 LiveContainer 主界面，可用右上角菜单「退出并返回 LiveContainer」自动重启返回（多任务模式下请直接关闭窗口）。
+    安装只能由主 LiveContainer 完成，副 LiveContainer 只能启动 App、不能安装。
     """
 
     /// Opens the primary LiveContainer install deep link; calls `onFailure`
