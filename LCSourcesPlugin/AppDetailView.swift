@@ -7,6 +7,9 @@ struct AppDetailView: View {
     @State private var copied = false
     @State private var showInstallFailure = false
     @State private var screenshotSelection: ScreenshotSelection?
+    @State private var isDownloadingIPA = false
+    @State private var shareItem: ShareItem?
+    @State private var downloadError: String?
 
     var body: some View {
         NavigationStack {
@@ -72,6 +75,18 @@ struct AppDetailView: View {
                 ScreenshotViewer(urls: entry.screenshotURLs,
                                  initialIndex: selection.id)
             }
+            .sheet(item: $shareItem) { item in
+                ActivityView(activityItems: [item.url])
+                    .presentationDetents([.medium, .large])
+            }
+            .alert("下载 IPA 失败", isPresented: Binding(
+                get: { downloadError != nil },
+                set: { if !$0 { downloadError = nil } }
+            )) {
+                Button("好", role: .cancel) { downloadError = nil }
+            } message: {
+                Text(downloadError ?? "")
+            }
             .alert("无法调起安装", isPresented: $showInstallFailure) {
                 Button("复制下载链接") {
                     if let downloadURL = entry.downloadURL {
@@ -81,7 +96,7 @@ struct AppDetailView: View {
                 }
                 Button("好", role: .cancel) {}
             } message: {
-                Text("未能调起主 LiveContainer 安装。安装只能由主 LiveContainer 完成，副 LiveContainer（灰色图标）只能启动 App、不能安装。请先在主 LiveContainer 里把「源浏览器」转换为共享 App（Shared App），再从副 LiveContainer 启动它，或在主 LiveContainer 里以多任务（Multitask）方式启动；之后点「安装/更新」会调起主 LiveContainer 完成安装。若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 可能会提示重启后安装。也可以复制下载链接后手动在主 LiveContainer 中安装。")
+                Text("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。")
             }
         }
     }
@@ -202,6 +217,32 @@ struct AppDetailView: View {
                 .disabled(entry.downloadURL == nil)
             }
 
+            // Fallback that also works when this app runs normally
+            // (non-multitask) in the primary LC, where the install deep
+            // link is intercepted and never queued: download the IPA,
+            // then share it to LiveContainer / Files.
+            Button {
+                downloadIPA()
+            } label: {
+                HStack(spacing: 8) {
+                    if isDownloadingIPA {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    Text(isDownloadingIPA ? "正在下载 IPA…" : "下载 IPA 并分享安装")
+                }
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Color.accentColor.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .disabled(entry.downloadURL == nil || isDownloadingIPA)
+
             if entry.downloadURL == nil {
                 Text("该源未提供此 App 的下载链接。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -213,6 +254,50 @@ struct AppDetailView: View {
         if entry.updateInfo != nil { return "更新" }
         if entry.isInstalled { return "重新安装" }
         return "+ 安装"
+    }
+
+    private func downloadIPA() {
+        guard let downloadURL = entry.downloadURL, !isDownloadingIPA else { return }
+        isDownloadingIPA = true
+        let fallbackName = "\(entry.app.name)-\(entry.latestVersion?.version ?? "latest").ipa"
+        Task {
+            do {
+                let (tempURL, response) = try await URLSession.shared.download(from: downloadURL)
+                if let http = response as? HTTPURLResponse,
+                   !(200..<300).contains(http.statusCode) {
+                    throw NSError(
+                        domain: "LCSourcesPlugin.Download", code: http.statusCode,
+                        userInfo: [NSLocalizedDescriptionKey:
+                            "服务器返回 HTTP \(http.statusCode)，未能下载 IPA。"])
+                }
+                let suggested = response.suggestedFilename
+                let fileName = Self.sanitizedIPAFileName(
+                    (suggested?.lowercased().hasSuffix(".ipa") == true)
+                        ? suggested! : fallbackName)
+                let destination = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(fileName)
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: tempURL, to: destination)
+                await MainActor.run {
+                    isDownloadingIPA = false
+                    shareItem = ShareItem(url: destination)
+                }
+            } catch {
+                await MainActor.run {
+                    isDownloadingIPA = false
+                    downloadError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private static func sanitizedIPAFileName(_ name: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let cleaned = name.components(separatedBy: invalid)
+            .joined(separator: "-")
+            .trimmingCharacters(in: .whitespaces)
+        if cleaned.isEmpty || cleaned == ".ipa" { return "app.ipa" }
+        return cleaned.lowercased().hasSuffix(".ipa") ? cleaned : cleaned + ".ipa"
     }
 
     private var screenshotsCarousel: some View {
@@ -284,6 +369,23 @@ struct AppDetailView: View {
         .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Divider() }
     }
+}
+
+private struct ShareItem: Identifiable {
+    let id = UUID()
+    var url: URL
+}
+
+private struct ActivityView: UIViewControllerRepresentable {
+    var activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems,
+                                 applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController,
+                                context: Context) {}
 }
 
 private struct ScreenshotSelection: Identifiable {
