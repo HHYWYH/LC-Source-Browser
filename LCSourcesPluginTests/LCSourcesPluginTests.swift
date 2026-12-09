@@ -457,6 +457,32 @@ final class SelfUpdateLogicTests: XCTestCase {
         XCTAssertNil(SelfUpdateLogic.notesExcerpt(from: nil))
         XCTAssertNil(SelfUpdateLogic.notesExcerpt(from: "  \n"))
     }
+
+    func testTagFromReleasePageURL() throws {
+        let url = try XCTUnwrap(URL(string:
+            "https://github.com/HHYWYH/LC-Source-Browser/releases/tag/v1.13"))
+        XCTAssertEqual(SelfUpdateLogic.tag(fromReleasePageURL: url), "v1.13")
+        let latest = try XCTUnwrap(URL(string:
+            "https://github.com/HHYWYH/LC-Source-Browser/releases/latest"))
+        XCTAssertNil(SelfUpdateLogic.tag(fromReleasePageURL: latest))
+        let repo = try XCTUnwrap(URL(string:
+            "https://github.com/HHYWYH/LC-Source-Browser"))
+        XCTAssertNil(SelfUpdateLogic.tag(fromReleasePageURL: repo))
+    }
+
+    func testReleaseAndDownloadURLConstruction() {
+        XCTAssertEqual(SelfUpdateLogic.releasePageURL(tag: "v1.14").absoluteString,
+            "https://github.com/HHYWYH/LC-Source-Browser/releases/tag/v1.14")
+        XCTAssertEqual(SelfUpdateLogic.downloadURL(tag: "v1.14").absoluteString,
+            "https://github.com/HHYWYH/LC-Source-Browser/releases/download/v1.14/LCSourcesPlugin.ipa")
+    }
+
+    func testNotesExcerptFromAtom() {
+        let atom = "<feed><entry><title>x</title><content type=\"html\">&lt;p&gt;修复 &amp;amp; 优化&lt;/p&gt;</content></entry></feed>"
+        // Atom content is entity-escaped HTML; excerpt strips tags.
+        XCTAssertEqual(SelfUpdateLogic.notesExcerpt(fromAtom: atom), "修复 & 优化")
+        XCTAssertNil(SelfUpdateLogic.notesExcerpt(fromAtom: "<feed></feed>"))
+    }
 }
 
 final class SourceCacheLogicTests: XCTestCase {
