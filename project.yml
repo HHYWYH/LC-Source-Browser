@@ -1,3 +1,4 @@
+# v1.10: post-install auto-refresh, sorting, favorites, ignore-version, version history
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
