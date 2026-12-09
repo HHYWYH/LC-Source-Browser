@@ -8,7 +8,7 @@
 
 ## 下载
 
-到本仓库的 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 页面下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行：文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入。版本说明见 [CHANGELOG.md](CHANGELOG.md)。觉得好用欢迎到 [GitHub 仓库](https://github.com/HHYWYH/LC-Source-Browser) 点个 Star 支持作者，App 内右上角菜单也有「支持作者 · GitHub 点 Star」入口。
+到本仓库的 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 页面下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行：文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入。版本说明见 [CHANGELOG.md](CHANGELOG.md)。觉得好用欢迎到 [GitHub 仓库](https://github.com/HHYWYH/LC-Source-Browser) 点个 Star 支持作者，App 内右上角菜单也有「支持作者 · GitHub 点 Star」入口，以及「退出并返回 LiveContainer」自动重启返回入口。
 
 ## 为什么是 App，而不是 tweak 插件
 
@@ -84,6 +84,7 @@ project.yml                     XcodeGen 工程定义
 LCSourcesPlugin/
   LCSourcesPluginApp.swift      @main 入口、后台任务注册、通知代理
   ContentView.swift             列表 / 搜索 / 筛选 / 添加源 / 选文件夹 / 安装使用说明
+  HostReturn.swift              退出并自动重启返回 LiveContainer 主界面
   InstallLauncher.swift         调起主 LiveContainer 安装（livecontainer://install）
   AppDetailView.swift           详情 sheet（信息胶囊、截图轮播/全屏查看、简介、安装深链、下载 IPA 分享）
   AppState.swift                ViewModel：合并源、拉取、更新判定、通知
