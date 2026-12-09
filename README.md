@@ -8,7 +8,7 @@
 
 ## 下载
 
-到本仓库的 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 页面下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行：文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入。版本说明见 [CHANGELOG.md](CHANGELOG.md)。觉得好用欢迎到 [GitHub 仓库](https://github.com/HHYWYH/LC-Source-Browser) 点个 Star 支持作者，App 内右上角菜单也有「支持作者 · GitHub 点 Star」入口。App 会自动检测自身新版本（检查 GitHub Releases，6 小时节流），有新版时弹窗提示下载，也可在菜单里手动「检查更新」。
+到本仓库的 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 页面下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行：文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入。版本说明见 [CHANGELOG.md](CHANGELOG.md)。觉得好用欢迎到 [GitHub 仓库](https://github.com/HHYWYH/LC-Source-Browser) 点个 Star 支持作者，App 内右上角菜单也有「支持作者 · GitHub 点 Star」入口。App 会自动检测自身新版本（经 GitHub Releases 页重定向解析最新版，不受 API 未认证限流影响，6 小时节流），有新版时弹窗提示下载，也可在菜单里手动「检查更新」。
 
 ## 为什么是 App，而不是 tweak 插件
 
