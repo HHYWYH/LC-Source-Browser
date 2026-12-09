@@ -6,8 +6,6 @@ struct ContentView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.openURL) private var openURL
     @State private var showingInstallGuide = false
-    @State private var showingReturnConfirm = false
-    @State private var showingReturnUnsupported = false
     @State private var installFailureEntry: AppEntry?
     @State private var searchText = ""
     @State private var selectedSource: String? // nil = all sources
@@ -122,12 +120,6 @@ struct ContentView: View {
                         } label: {
                             Label("支持作者 · GitHub 点 Star", systemImage: "star.fill")
                         }
-                        Divider()
-                        Button(role: .destructive) {
-                            showingReturnConfirm = true
-                        } label: {
-                            Label("退出并返回 LiveContainer", systemImage: "arrow.uturn.backward")
-                        }
                     } label: {
                         Image(systemName: "plus.circle")
                     }
@@ -171,21 +163,6 @@ struct ContentView: View {
                 Button("好", role: .cancel) {}
             } message: {
                 Text(InstallLauncher.guidanceText)
-            }
-            .alert("退出并返回 LiveContainer？", isPresented: $showingReturnConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("退出并返回", role: .destructive) {
-                    if !HostReturn.returnToLiveContainer() {
-                        showingReturnUnsupported = true
-                    }
-                }
-            } message: {
-                Text("源浏览器将退出并自动重启回到 LiveContainer 主界面。")
-            }
-            .alert("当前模式不支持自动返回", isPresented: $showingReturnUnsupported) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text("当前运行模式下无法自动重启返回 LiveContainer。若以多任务（Multitask）模式启动，请直接关闭本 App 的窗口返回；普通启动时请从 LiveContainer 重新打开。")
             }
             .alert("无法调起安装", isPresented: Binding(
                 get: { installFailureEntry != nil },
