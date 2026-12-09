@@ -6,6 +6,9 @@ on:
     paths: [project.yml]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -44,3 +47,23 @@ jobs:
         with:
           name: LCSourcesPlugin-ipa
           path: LCSourcesPlugin.ipa
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -E '^[[:space:]]*MARKETING_VERSION:' project.yml | head -n 1 | sed -E 's/.*:[[:space:]]*"?([^"[:space:]]+)"?.*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "Could not extract MARKETING_VERSION from project.yml" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          TITLE="源浏览器 v${VERSION}"
+          echo "Publishing release $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" LCSourcesPlugin.ipa --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG" LCSourcesPlugin.ipa --title "$TITLE" --notes-file RELEASE_NOTES.md
+          fi
