@@ -7,6 +7,9 @@ final class AppState: ObservableObject {
     static let refreshTaskIdentifier = "com.jhon.lcsourcesplugin.refresh"
 
     @Published private(set) var entries: [AppEntry] = []
+    /// Maintained alongside `entries` so the filter bar does not
+    /// re-filter the whole list on every render.
+    @Published private(set) var updateCount = 0
     @Published private(set) var installedApps: [InstalledApp] = []
     @Published private(set) var sourceNames: [String] = []
     @Published private(set) var sourceURLs: [URL] = []
@@ -104,8 +107,10 @@ final class AppState: ObservableObject {
     }
 
     /// Stamp favorite/ignored flags onto entries from persisted prefs.
+    /// Assigns only when a flag actually changes, so toggling one
+    /// favorite does not invalidate the whole list.
     private func applyEntryPreferences() {
-        entries = entries.map { entry in
+        let stamped = entries.map { entry -> AppEntry in
             var entry = entry
             entry.isFavorite = FavoriteApps.contains(
                 favoriteBundleIDs, bundleIdentifier: entry.app.bundleIdentifier)
@@ -118,26 +123,151 @@ final class AppState: ObservableObject {
             }
             return entry
         }
+        assignEntries(stamped) // no-ops when identical
     }
 
     var updates: [AppEntry] { entries.filter { $0.updateInfo != nil } }
+
+    /// Single entry-assignment point: skips identical lists entirely
+    /// (republishing equal entries re-rendered every card and froze
+    /// scrolling) and keeps `updateCount` in sync.
+    private func assignEntries(_ newEntries: [AppEntry]) {
+        guard newEntries != entries else { return }
+        entries = newEntries
+        updateCount = newEntries.reduce(0) { $0 + ($1.updateInfo != nil ? 1 : 0) }
+    }
+
+    struct BuiltList: Sendable {
+        var entries: [AppEntry]
+        var sourceNames: [String]
+        var errors: [String]
+    }
+
+    /// Build entries from per-source slots. Pure and nonisolated so it
+    /// runs off the main actor; preferences are stamped during the
+    /// build instead of a second full-list map afterwards.
+    nonisolated static func buildEntries(
+        slots: [SourceService.FetchedSource?], slotErrors: [String?],
+        installedApps: [InstalledApp],
+        favorites: Set<String>, ignored: Set<String>) -> BuiltList {
+        let installedByID = InstalledAppMatching.index(installedApps)
+        var newEntries: [AppEntry] = []
+        var names: [String] = []
+        for fetched in slots.compactMap({ $0 }) {
+            if !names.contains(fetched.name) { names.append(fetched.name) }
+            for (occurrence, app) in fetched.apps.enumerated()
+            where !app.bundleIdentifier.isEmpty {
+                var entry = AppEntry(
+                    app: app, sourceName: fetched.name, sourceURL: fetched.url,
+                    installed: InstalledAppMatching.match(
+                        sourceBundleIdentifier: app.bundleIdentifier,
+                        in: installedByID),
+                    occurrence: occurrence)
+                entry.isFavorite = FavoriteApps.contains(
+                    favorites, bundleIdentifier: app.bundleIdentifier)
+                if let latest = entry.latestVersion {
+                    entry.updateIgnored = IgnoredVersions.isIgnored(
+                        ignored, bundleIdentifier: app.bundleIdentifier,
+                        version: latest.version,
+                        buildVersion: latest.buildVersion)
+                }
+                newEntries.append(entry)
+            }
+        }
+        return BuiltList(entries: newEntries, sourceNames: names,
+                         errors: slotErrors.compactMap { $0 })
+    }
+
+    private func publishBuilt(_ built: BuiltList) {
+        assignEntries(built.entries)
+        if built.sourceNames != sourceNames { sourceNames = built.sourceNames }
+        if built.errors != errors { errors = built.errors }
+    }
+
+    /// Build off-main, publish on main.
+    private func publish(slots: [SourceService.FetchedSource?],
+                         slotErrors: [String?]) async {
+        let installed = installedApps
+        let favorites = favoriteBundleIDs
+        let ignored = ignoredVersions
+        let built = await Task.detached(priority: .userInitiated) {
+            Self.buildEntries(slots: slots, slotErrors: slotErrors,
+                              installedApps: installed,
+                              favorites: favorites, ignored: ignored)
+        }.value
+        publishBuilt(built)
+    }
+
+    nonisolated private static let lastSourceURLsKey = "LastSourceURLs"
+
+    private struct InstantSnapshot: Sendable {
+        var urls: [URL]
+        var slots: [SourceService.FetchedSource?]
+        var installed: [InstalledApp]
+        var built: BuiltList
+    }
 
     // MARK: Loading
 
     /// Load sources cache-first, then refresh from the network.
     ///
-    /// Cold entry used to wait for every source fetch (the slowest one
-    /// gated the whole list) with no cache at all. Now: discovery and
-    /// cache decoding run off the main actor, cached sources publish
-    /// immediately, and each network result republishes incrementally
-    /// in stable source order. `forceNetwork` (pull-to-refresh) skips
-    /// conditional revalidation.
+    /// v1.12 still froze: every source completion rebuilt and
+    /// republished all entries on the main actor, even for 304 /
+    /// identical bodies, and the cache pass waited for the installed
+    /// scan. Now: cached entries publish before discovery (from the
+    /// persisted source list + cached installed list), entry building
+    /// runs off-main, and when a cache exists the network pass
+    /// publishes once at the end only if some source actually changed.
+    /// `forceNetwork` (pull-to-refresh) skips conditional revalidation.
     func load(forceNetwork: Bool = false) async {
         guard !isLoading else { return }
         isLoading = true
         defer {
             isLoading = false
             isRefreshing = false
+        }
+
+        // Instant cache pass, before discovery: reopening shows the
+        // previous list immediately instead of 正在读取源.
+        var instant: InstantSnapshot?
+        if entries.isEmpty {
+            let favorites = favoriteBundleIDs
+            let ignored = ignoredVersions
+            instant = await Task.detached(priority: .userInitiated) {
+                () -> InstantSnapshot? in
+                let rawURLs = UserDefaults.standard
+                    .stringArray(forKey: Self.lastSourceURLsKey) ?? []
+                var urls = rawURLs.compactMap(
+                    LiveContainerDiscovery.parseSourceURLString)
+                if urls.isEmpty {
+                    // First run after upgrading: fall back to the
+                    // cross-instance source-list cache + manual sources.
+                    var seen = Set<String>()
+                    urls = (LiveContainerDiscovery.cachedSourceURLs()
+                            + LiveContainerDiscovery.manualSourceURLs)
+                        .filter { seen.insert($0.absoluteString).inserted }
+                }
+                guard !urls.isEmpty else { return nil }
+                let slots = urls.map { SourceService.cachedSource(for: $0) }
+                guard slots.contains(where: { $0 != nil }) else { return nil }
+                let installed = LiveContainerDiscovery.cachedInstalledApps()
+                let built = Self.buildEntries(
+                    slots: slots,
+                    slotErrors: Array(repeating: nil, count: urls.count),
+                    installedApps: installed,
+                    favorites: favorites, ignored: ignored)
+                return InstantSnapshot(urls: urls, slots: slots,
+                                       installed: installed, built: built)
+            }.value
+            if let instant {
+                sourceURLs = instant.urls
+                if installedApps.isEmpty, !instant.installed.isEmpty {
+                    installedApps = instant.installed
+                    cachedInstalledCount = instant.installed.count
+                    installedAppsFromCache = true
+                }
+                publishBuilt(instant.built)
+            }
         }
 
         let discovery = await Task.detached(priority: .userInitiated) {
@@ -152,37 +282,49 @@ final class AppState: ObservableObject {
             if seen.insert(url.absoluteString).inserted { urls.append(url) }
         }
         sourceURLs = urls
+        if !urls.isEmpty {
+            UserDefaults.standard.set(urls.map(\.absoluteString),
+                                      forKey: Self.lastSourceURLsKey)
+        }
 
         guard !urls.isEmpty else {
-            entries = []
+            assignEntries([])
             sourceNames = []
             errors = []
             lastLoadedAt = Date()
             return
         }
 
-        // Per-source slots keep the published list in source order no
-        // matter which fetch finishes first.
+        // Per-source slots keep the published list in source order.
         var slots: [SourceService.FetchedSource?] =
             Array(repeating: nil, count: urls.count)
         var slotErrors: [String?] = Array(repeating: nil, count: urls.count)
 
-        // Cache pass: publish whatever is on disk right away so entry
-        // is instant; the network refresh below replaces it in place.
-        let cached = await Task.detached(priority: .userInitiated) {
-            urls.map { SourceService.cachedSource(for: $0) }
-        }.value
-        for (index, fetched) in cached.enumerated() {
+        // Cache pass (reusing the instant decode when the source list
+        // is unchanged), re-matched against the fresh installed scan.
+        let cachedSlots: [SourceService.FetchedSource?]
+        if let instant, instant.urls == urls {
+            cachedSlots = instant.slots
+        } else {
+            cachedSlots = await Task.detached(priority: .userInitiated) {
+                urls.map { SourceService.cachedSource(for: $0) }
+            }.value
+        }
+        for (index, fetched) in cachedSlots.enumerated() {
             slots[index] = fetched
         }
-        if slots.contains(where: { $0 != nil }) {
-            publish(slots: slots, slotErrors: slotErrors)
+        let hasCache = slots.contains(where: { $0 != nil })
+        if hasCache {
+            await publish(slots: slots, slotErrors: slotErrors)
         }
 
-        // Network pass, progressive: republish as each source lands
-        // instead of waiting for the slowest. A failure keeps any
-        // cached copy and only surfaces an error without one.
+        // Network pass. With a cache on screen, collect everything and
+        // publish once at the end, only if a body actually changed
+        // (hash compare; 304 and identical 200s are unchanged) or an
+        // error state changed. Without a cache, publish progressively
+        // so the first source to land shows immediately.
         isRefreshing = true
+        var contentChanged = false
         typealias Outcome = (index: Int, result: Result<SourceService.FetchedSource, Error>)
         await withTaskGroup(of: Outcome.self) { group in
             for (index, url) in urls.enumerated() {
@@ -198,56 +340,47 @@ final class AppState: ObservableObject {
             for await outcome in group {
                 switch outcome.result {
                 case .success(let fetched):
+                    if !SourceCacheLogic.isUnchanged(
+                        cachedHash: cachedSlots[outcome.index]?.contentHash,
+                        newHash: fetched.contentHash) {
+                        contentChanged = true
+                    }
                     slots[outcome.index] = fetched
-                    slotErrors[outcome.index] = nil
+                    if slotErrors[outcome.index] != nil {
+                        slotErrors[outcome.index] = nil
+                        contentChanged = true
+                    }
                 case .failure(let error):
+                    // Failure keeps any cached copy, no error shown.
                     if slots[outcome.index] == nil {
-                        slotErrors[outcome.index] =
-                            "\(urls[outcome.index].absoluteString)：\(error.localizedDescription)"
+                        let message = "\(urls[outcome.index].absoluteString)：\(error.localizedDescription)"
+                        if slotErrors[outcome.index] != message {
+                            slotErrors[outcome.index] = message
+                            contentChanged = true
+                        }
                     }
                 }
-                publish(slots: slots, slotErrors: slotErrors)
+                if !hasCache {
+                    await publish(slots: slots, slotErrors: slotErrors)
+                }
             }
+        }
+        if hasCache && contentChanged {
+            await publish(slots: slots, slotErrors: slotErrors)
         }
         isRefreshing = false
         lastLoadedAt = Date()
 
-        await NotificationManager.notifyNewUpdates(
-            updates
-                .sorted { $0.isFavorite && !$1.isFavorite }
-                .compactMap { entry in
-                entry.updateInfo.map {
-                    (name: entry.app.name, bundleID: entry.app.bundleIdentifier, info: $0)
-                }
-            })
-    }
-
-    /// Rebuild published entries/names/errors from per-source slots, in
-    /// source order, matched against the current installed list.
-    private func publish(slots: [SourceService.FetchedSource?],
-                         slotErrors: [String?]) {
-        // Same app may exist privately and shared; keep the newest copy
-        // so update detection never fires against a stale duplicate.
-        // Matching is by normalized identifier over primary id + aliases.
-        let installedByID = InstalledAppMatching.index(installedApps)
-        var newEntries: [AppEntry] = []
-        var names: [String] = []
-        for fetched in slots.compactMap({ $0 }) {
-            if !names.contains(fetched.name) { names.append(fetched.name) }
-            for (occurrence, app) in fetched.apps.enumerated()
-            where !app.bundleIdentifier.isEmpty {
-                newEntries.append(AppEntry(
-                    app: app, sourceName: fetched.name, sourceURL: fetched.url,
-                    installed: InstalledAppMatching.match(
-                        sourceBundleIdentifier: app.bundleIdentifier,
-                        in: installedByID),
-                    occurrence: occurrence))
-            }
+        if contentChanged || !hasCache {
+            await NotificationManager.notifyNewUpdates(
+                updates
+                    .sorted { $0.isFavorite && !$1.isFavorite }
+                    .compactMap { entry in
+                    entry.updateInfo.map {
+                        (name: entry.app.name, bundleID: entry.app.bundleIdentifier, info: $0)
+                    }
+                })
         }
-        entries = newEntries
-        applyEntryPreferences()
-        sourceNames = names
-        errors = slotErrors.compactMap { $0 }
     }
 
     /// Foreground check: avoid refetching sources on every scene
@@ -277,16 +410,23 @@ final class AppState: ObservableObject {
     }
 
     /// Re-match existing entries against the current installed list,
-    /// preserving entry order and ids.
-    private func rematchEntries() {
-        let installedByID = InstalledAppMatching.index(installedApps)
-        entries = entries.map { entry in
-            var entry = entry
-            entry.installed = InstalledAppMatching.match(
-                sourceBundleIdentifier: entry.app.bundleIdentifier,
-                in: installedByID)
-            return entry
-        }
+    /// preserving entry order and ids. Runs off-main; assigns only
+    /// when something actually changed.
+    private func rematchEntries() async {
+        let current = entries
+        let installed = installedApps
+        let rematched = await Task.detached(priority: .userInitiated) {
+            () -> [AppEntry] in
+            let installedByID = InstalledAppMatching.index(installed)
+            return current.map { entry in
+                var entry = entry
+                entry.installed = InstalledAppMatching.match(
+                    sourceBundleIdentifier: entry.app.bundleIdentifier,
+                    in: installedByID)
+                return entry
+            }
+        }.value
+        assignEntries(rematched)
     }
 
     /// Cheap local re-scan of installed apps only: no source refetch.
@@ -299,7 +439,7 @@ final class AppState: ObservableObject {
             LiveContainerDiscovery.discover()
         }.value
         applyDiscovery(discovery, includeSourceCacheFlag: false)
-        rematchEntries()
+        await rematchEntries()
         clearPendingInstallIfSatisfied()
     }
 
@@ -323,6 +463,9 @@ final class AppState: ObservableObject {
     /// throttle), keep polling briefly if an install is pending, then do
     /// the throttled source refetch.
     func handleSceneBecameActive() async {
+        // Cold launch: load() is already running discovery + refresh;
+        // a second scan here only competes with it.
+        guard !isLoading else { return }
         await refreshInstalledOnly()
         if pendingInstall != nil {
             startPendingPolling(delays: [2, 3, 5, 10])
