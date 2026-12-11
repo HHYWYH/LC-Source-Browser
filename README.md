@@ -1,14 +1,34 @@
-# 源浏览器（LCSourcesPlugin）
+<p align="center">
+  <img src="docs/assets/app-icon.svg" width="112" alt="源浏览器图标">
+</p>
 
-一个装进 [LiveContainer](https://github.com/khanhduytran0/LiveContainer) 里运行的原生 iOS SwiftUI App（iOS 16+），用来浏览 LiveContainer 已添加源中的全部 App：
+<h1 align="center">源浏览器</h1>
 
-- 列表以卡片展示所有源的全部 App：大图标、名称、开发者、版本胶囊、简介、分类/最低系统/大小/更新日期元信息，以及随状态变化的「+ 安装 / 更新 / 已安装」按钮（安装与更新调起主 LiveContainer 完成安装，已安装则打开详情；推荐在主 LiveContainer 里多任务启动本 App，详见「原理」第 5 点）；支持搜索、按源筛选、分类筛选 chips（带数量，最前为「已安装」「收藏」）、排序菜单（最近更新/名称/大小，选择会保存；最近更新时可更新置顶、收藏的更新最优先）、「仅看可更新」开关、下拉刷新，最新版本 7 天内发布的卡片带「新」徽标；长按卡片可收藏或忽略当前更新版本。深色模式自适应。
-- 点击任意 App 弹出详情：大图标、开发者、副标题、分类/版本/最低系统/大小/更新日期信息胶囊、安装、下载 IPA 并分享安装与复制链接按钮；截图横滑轮播在简介之前，点截图可全屏左右滑动查看；另有版本/构建号、发布日期、Bundle ID、已安装状态与版本对比。
-- 已安装程序的更新提醒：与源中最高版本对比，可更新的在列表里显示「可更新 旧 → 新」徽标；新发现的更新会发本地通知（同一 App 同一新版本只提醒一次）。
+<p align="center">
+  在 LiveContainer 里浏览已添加源的全部 App<br>
+  卡片列表 · 分类筛选 · 截图详情 · 已安装更新提醒
+</p>
+
+<p align="center">
+  <a href="https://github.com/HHYWYH/LC-Source-Browser/releases"><strong>下载最新版</strong></a>
+  · iOS 16+
+  · <a href="https://github.com/HHYWYH/LC-Source-Browser">点个 Star 支持作者 ⭐</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshot.svg" width="320" alt="源浏览器界面截图">
+</p>
+
+## 功能
+
+- 浏览 LiveContainer 已添加源中的全部 App，支持搜索、按源与分类筛选、排序和「仅看可更新」。
+- 点击 App 查看截图、简介、版本历史与已安装状态，可直接调起主 LiveContainer 安装或更新。
+- 自动对比已安装版本，可更新时显示徽标并发送本地通知；支持收藏与忽略指定版本。
+- 自动检测源浏览器自身的新版本，也可在菜单中手动检查更新。
 
 ## 下载
 
-到本仓库的 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 页面下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行：文件 App 里长按 IPA → 共享 → LiveContainer，或在 LiveContainer 内点「+」导入。版本说明见 [CHANGELOG.md](CHANGELOG.md)。觉得好用欢迎到 [GitHub 仓库](https://github.com/HHYWYH/LC-Source-Browser) 点个 Star 支持作者，App 内右上角菜单也有「支持作者 · GitHub 点 Star」入口。App 会自动检测自身新版本（经 GitHub Releases 页重定向解析最新版，不受 API 未认证限流影响，6 小时节流），有新版时弹窗提示下载，也可在菜单里手动「检查更新」。
+到 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行。推荐在主 LiveContainer 中多任务启动，点「安装 / 更新」时由主实例完成安装。版本说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么是 App，而不是 tweak 插件
 
