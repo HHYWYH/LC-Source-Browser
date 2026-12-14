@@ -27,12 +27,19 @@ enum InstallLauncher {
 
     /// Shared explanation of the working launch modes, shown in the
     /// install guide and install-failure alerts.
+    #if LCS_DYLIB
+    static let guidanceText = """
+    dylib 版运行在主 LiveContainer 内，点「安装/更新」会直接调起 LiveContainer 的安装流程。\
+    覆盖层会盖住 LiveContainer 原生的源管理页；需要添加/删除源时，点右下角「LC 原生源页」临时隐藏覆盖层，切到其他标签页再回来即可恢复显示。
+    """
+    #else
     static let guidanceText = """
     推荐：在主 LiveContainer 里长按「源浏览器」→ 多任务（Multitask）启动，源可直接读取，点「安装/更新」可调起主 LiveContainer 安装。\
     也可以先在主 LiveContainer 里打开一次本 App 同步源列表，再把「源浏览器」转换为共享 App（Shared App）后从副 LiveContainer（灰色图标）启动，点安装同样调起主 LiveContainer；但副实例里只能看到共享的已安装 App，私有 App 可能不显示。\
     若直接在主 LiveContainer 里普通启动本 App，点安装时 LiveContainer 只会提示重启安装且不会排队，清除后台重启后也不会执行安装，无法用深链安装；此时请改用多任务启动，或在 App 详情页点「下载 IPA 并分享安装」，下载后在分享菜单里选择 LiveContainer。\
     安装只能由主 LiveContainer 完成，副 LiveContainer 只能启动 App、不能安装。
     """
+    #endif
 
     /// Opens the primary LiveContainer install deep link; calls `onFailure`
     /// on the main queue if it could not be opened.
