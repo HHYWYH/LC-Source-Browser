@@ -99,6 +99,28 @@ versions = [v["version"] for v in modern["versions"]]
 latest = max(versions, key=cmp_to_key(compare))
 check(latest == "1.1.0", f"sample latest version is 1.1.0 (got {latest})")
 
+# --- dylib edition -------------------------------------------------------
+check('MARKETING_VERSION: "1.14"' in text, "version stays 1.14 (dylib ships in same release)")
+check('CURRENT_PROJECT_VERSION: "15"' in text, "build number stays 15")
+check("LCSourcesPluginDylib" in text and "library.dynamic" in text,
+      "project.yml has dynamic library target")
+check("LCS_DYLIB" in text, "dylib target defines LCS_DYLIB")
+check("LCSourcesPluginApp.swift" in text.split("LCSourcesPluginDylib")[1],
+      "dylib target excludes @main app entry")
+
+bootstrap = (ROOT / "LCSourcesPluginDylib" / "DylibBootstrap.m").read_text(encoding="utf-8")
+coordinator = (ROOT / "LCSourcesPluginDylib" / "DylibCoordinator.swift").read_text(encoding="utf-8")
+check("__attribute__((constructor))" in bootstrap, "dylib has constructor entry")
+check("isLiveContainerHost" in coordinator and "livecontainer" in coordinator,
+      "dylib checks host process before activating")
+check("selectedIndex" in coordinator and "observe(" in coordinator,
+      "dylib is event-driven via KVO on selectedIndex")
+for forbidden in ["NSTimer", "Timer.scheduledTimer", "CADisplayLink"]:
+    check(forbidden not in coordinator and forbidden not in bootstrap,
+          f"dylib has no polling ({forbidden} absent)")
+check((ROOT / "LCSourcesPlugin" / "AppDefaults.swift").exists(),
+      "AppDefaults isolation for host-process preferences")
+
 print()
 if failures:
     print(f"{len(failures)} check(s) FAILED")
