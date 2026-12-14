@@ -2,6 +2,8 @@
 
 ## v1.14
 
+- 新增 dylib 版 `LCSourcesPlugin.dylib`（与 IPA 同版本发布）：注入 LiveContainer 本体，覆盖「源」页面浏览全部 App、检测更新；需开启开发者模式「注入到 LiveContainer 自身」，在「模块」页导入并签名。仅在宿主进程激活，guest App 内零开销；事件驱动（标签切换触发），无轮询。
+
 - 修复自身检查更新失败：GitHub API 未认证限流（60 次/小时/IP，共享移动 IP 易耗尽）返回 403。改走 github.com releases/latest 重定向解析最新版本标签，下载链接按标签构造，更新说明取自 releases.atom（失败不影响检查）；API 仅作兜底。手动检查失败提示具体原因（HTTP 状态/网络错误码），不再只有笼统文案。
 
 ## v1.13
