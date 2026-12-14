@@ -1,4 +1,4 @@
-# v1.14: self-update check via releases redirect
+# v1.14: IPA + dylib edition (same version, no bump)
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
@@ -47,6 +47,31 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
+  # dylib edition: same code as the IPA, injected into the
+  # LiveContainer host process (developer mode "inject into
+  # LiveContainer itself"). Ships in the same release as the IPA;
+  # version intentionally identical to the app target.
+  LCSourcesPluginDylib:
+    type: library.dynamic
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: LCSourcesPlugin
+        excludes:
+          - LCSourcesPluginApp.swift
+          - Info.plist
+          - Assets.xcassets
+      - path: LCSourcesPluginDylib
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jhon.lcsourcesplugin.dylib
+        PRODUCT_NAME: LCSourcesPlugin
+        EXECUTABLE_PREFIX: ""
+        MACH_O_TYPE: mh_dylib
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LCS_DYLIB"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
   LCSourcesPluginTests:
     type: bundle.unit-test
     platform: iOS
@@ -64,6 +89,7 @@ schemes:
     build:
       targets:
         LCSourcesPlugin: all
+        LCSourcesPluginDylib: all
         LCSourcesPluginTests: [test]
     run:
       config: Debug
