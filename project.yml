@@ -66,6 +66,11 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jhon.lcsourcesplugin.dylib
         PRODUCT_NAME: LCSourcesPlugin
+        # Distinct Swift module name: sharing PRODUCT_NAME with the app
+        # target made both emit LCSourcesPlugin.swiftmodule outputs
+        # ("Multiple commands produce" build failure, run #38). The
+        # built file stays LCSourcesPlugin.dylib via PRODUCT_NAME.
+        PRODUCT_MODULE_NAME: LCSourcesPluginDylib
         EXECUTABLE_PREFIX: ""
         MACH_O_TYPE: mh_dylib
         GENERATE_INFOPLIST_FILE: "YES"
