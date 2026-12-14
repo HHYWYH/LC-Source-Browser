@@ -28,11 +28,24 @@
 
 ## 下载
 
-到 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 下载最新版 `LCSourcesPlugin.ipa`（未签名，iOS 16+），导入 LiveContainer 即可运行。推荐在主 LiveContainer 中多任务启动，点「安装 / 更新」时由主实例完成安装。版本说明见 [CHANGELOG.md](CHANGELOG.md)。
+到 [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) 下载（未签名，iOS 16+），有两种形态，功能相同：
 
-## 为什么是 App，而不是 tweak 插件
+- `LCSourcesPlugin.ipa`：独立 App，导入 LiveContainer 运行。推荐在主 LiveContainer 中多任务启动，点「安装 / 更新」时由主实例完成安装。
+- `LCSourcesPlugin.dylib`：插件版，直接覆盖 LiveContainer 的「源」页面，打开源页面即浏览全部 App 并检测更新，无需单独打开 App。用法见下。
 
-LiveContainer 的 tweak（dylib）只会注入到 guest App 的进程里，无法给 LiveContainer 宿主本身增加界面。所以本工程做成一个普通的 guest App，装进 LiveContainer 后在里面运行，通过 LiveContainer 暴露给 guest 的环境读取宿主数据。
+版本说明见 [CHANGELOG.md](CHANGELOG.md)。
+
+## dylib 版用法
+
+1. LiveContainer 设置里开启开发者模式，并打开「注入到 LiveContainer 自身」开关（`LCLoadTweaksToSelf`），重启 LiveContainer 使其生效。
+2. 到「模块」页导入 `LCSourcesPlugin.dylib`（全局文件夹），点右上角签名按钮（Sign）签名。
+3. 切到「源」页面即可使用；点右下角「LC 原生源页」可临时隐藏覆盖层，回到 LiveContainer 原生的源管理页（添加/删除源），切到其他标签页再回来恢复显示。
+
+dylib 只在 LiveContainer 本体进程里激活：被全局注入到其他 guest App 时会立即返回，不显示界面、无轮询、零开销。收藏/忽略等偏好与 IPA 版分开保存。dylib 版没有本地通知与自身更新检查，进入源页面时以徽标提示可更新。
+
+## 为什么同时有 App 和 tweak 两种形态
+
+LiveContainer 的 tweak（dylib）默认只注入 guest App，但开启开发者模式的「注入到 LiveContainer 自身」后，全局插件也会加载进宿主进程，dylib 版正是靠这一点覆盖「源」页面。IPA 版不依赖该开关、也不受 LiveContainer 界面改版影响，作为稳定形态保留；两者共用同一套源解析、已安装扫描与更新判定代码。
 
 - 收藏与忽略：详情页星标或长按卡片可收藏（分类行「收藏」筛选，收藏的更新在列表与通知中优先）；详情页或长按可「忽略此版本」，被忽略的更新不进可更新列表、不发通知，有更新版本发布后重新提醒，可取消忽略。收藏、忽略与排序选择保存在 UserDefaults。
 - 版本历史：详情页列出源中全部版本（版本/构建/日期/大小，标注最新与已安装），带下载链接的版本可直接调起主 LiveContainer 安装，包括旧版本。
