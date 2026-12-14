@@ -105,6 +105,8 @@ check('CURRENT_PROJECT_VERSION: "15"' in text, "build number stays 15")
 check("LCSourcesPluginDylib" in text and "library.dynamic" in text,
       "project.yml has dynamic library target")
 check("LCS_DYLIB" in text, "dylib target defines LCS_DYLIB")
+check("PRODUCT_MODULE_NAME: LCSourcesPluginDylib" in text,
+      "dylib module name distinct from app target (no swiftmodule clash)")
 check("LCSourcesPluginApp.swift" in text.split("LCSourcesPluginDylib")[1],
       "dylib target excludes @main app entry")
 
