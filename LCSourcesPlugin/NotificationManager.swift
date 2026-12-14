@@ -22,7 +22,7 @@ enum NotificationManager {
         guard settings.authorizationStatus == .authorized
                 || settings.authorizationStatus == .provisional else { return }
 
-        var notified = Set(UserDefaults.standard.stringArray(forKey: notifiedKey) ?? [])
+        var notified = Set(AppDefaults.store.stringArray(forKey: notifiedKey) ?? [])
         for update in updates {
             let key = "\(update.bundleID)|\(update.info.latestVersion)|\(update.info.latestBuildVersion ?? "")"
             guard !notified.contains(key) else { continue }
@@ -36,6 +36,6 @@ enum NotificationManager {
                 identifier: "update-\(key)", content: content, trigger: nil)
             try? await center.add(request)
         }
-        UserDefaults.standard.set(Array(notified), forKey: notifiedKey)
+        AppDefaults.store.set(Array(notified), forKey: notifiedKey)
     }
 }
