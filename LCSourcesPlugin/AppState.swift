@@ -1,4 +1,6 @@
+#if !LCS_DYLIB
 import BackgroundTasks
+#endif
 import Foundation
 
 @MainActor
@@ -64,23 +66,23 @@ final class AppState: ObservableObject {
 
     private init() {
         sortOrder = EntrySortOrder(
-            rawValue: UserDefaults.standard.string(forKey: Self.sortOrderKey) ?? "")
+            rawValue: AppDefaults.store.string(forKey: Self.sortOrderKey) ?? "")
             ?? .recentlyUpdated
         favoriteBundleIDs = Set(
-            UserDefaults.standard.stringArray(forKey: Self.favoritesKey) ?? [])
+            AppDefaults.store.stringArray(forKey: Self.favoritesKey) ?? [])
         ignoredVersions = Set(
-            UserDefaults.standard.stringArray(forKey: Self.ignoredVersionsKey) ?? [])
+            AppDefaults.store.stringArray(forKey: Self.ignoredVersionsKey) ?? [])
     }
 
     func setSortOrder(_ order: EntrySortOrder) {
         sortOrder = order
-        UserDefaults.standard.set(order.rawValue, forKey: Self.sortOrderKey)
+        AppDefaults.store.set(order.rawValue, forKey: Self.sortOrderKey)
     }
 
     func toggleFavorite(_ entry: AppEntry) {
         favoriteBundleIDs = FavoriteApps.toggled(
             favoriteBundleIDs, bundleIdentifier: entry.app.bundleIdentifier)
-        UserDefaults.standard.set(Array(favoriteBundleIDs).sorted(),
+        AppDefaults.store.set(Array(favoriteBundleIDs).sorted(),
                                   forKey: Self.favoritesKey)
         applyEntryPreferences()
     }
@@ -91,7 +93,7 @@ final class AppState: ObservableObject {
         ignoredVersions.insert(IgnoredVersions.key(
             bundleIdentifier: entry.app.bundleIdentifier,
             version: latest.version, buildVersion: latest.buildVersion))
-        UserDefaults.standard.set(Array(ignoredVersions).sorted(),
+        AppDefaults.store.set(Array(ignoredVersions).sorted(),
                                   forKey: Self.ignoredVersionsKey)
         applyEntryPreferences()
     }
@@ -101,7 +103,7 @@ final class AppState: ObservableObject {
         ignoredVersions.remove(IgnoredVersions.key(
             bundleIdentifier: entry.app.bundleIdentifier,
             version: latest.version, buildVersion: latest.buildVersion))
-        UserDefaults.standard.set(Array(ignoredVersions).sorted(),
+        AppDefaults.store.set(Array(ignoredVersions).sorted(),
                                   forKey: Self.ignoredVersionsKey)
         applyEntryPreferences()
     }
@@ -235,7 +237,7 @@ final class AppState: ObservableObject {
             let ignored = ignoredVersions
             instant = await Task.detached(priority: .userInitiated) {
                 () -> InstantSnapshot? in
-                let rawURLs = UserDefaults.standard
+                let rawURLs = AppDefaults.store
                     .stringArray(forKey: Self.lastSourceURLsKey) ?? []
                 var urls = rawURLs.compactMap(
                     LiveContainerDiscovery.parseSourceURLString)
@@ -283,7 +285,7 @@ final class AppState: ObservableObject {
         }
         sourceURLs = urls
         if !urls.isEmpty {
-            UserDefaults.standard.set(urls.map(\.absoluteString),
+            AppDefaults.store.set(urls.map(\.absoluteString),
                                       forKey: Self.lastSourceURLsKey)
         }
 
@@ -371,6 +373,9 @@ final class AppState: ObservableObject {
         isRefreshing = false
         lastLoadedAt = Date()
 
+        #if !LCS_DYLIB
+        // dylib edition: no local notifications (they would be posted
+        // as LiveContainer); update badges in the overlay are enough.
         if contentChanged || !hasCache {
             await NotificationManager.notifyNewUpdates(
                 updates
@@ -381,6 +386,7 @@ final class AppState: ObservableObject {
                     }
                 })
         }
+        #endif
     }
 
     /// Foreground check: avoid refetching sources on every scene
@@ -478,8 +484,13 @@ final class AppState: ObservableObject {
     /// throttled to once per 6 hours and fail silently; a manual check
     /// (menu "检查更新") bypasses throttle/ignore and always reports.
     func checkSelfUpdate(manual: Bool) async {
+        #if LCS_DYLIB
+        // dylib edition ships with the IPA release; no self-update check
+        // (Bundle.main here is LiveContainer, not 源浏览器).
+        return
+        #else
         guard !isCheckingSelfUpdate else { return }
-        let defaults = UserDefaults.standard
+        let defaults = AppDefaults.store
         if !manual {
             let last = defaults.object(forKey: Self.selfUpdateLastCheckKey) as? Date
             guard !SelfUpdateLogic.isThrottled(lastCheck: last, now: Date())
@@ -513,10 +524,11 @@ final class AppState: ObservableObject {
                     ?? "无法获取最新版本信息：\(error.localizedDescription)")
             }
         }
+        #endif
     }
 
     func ignoreSelfUpdate(version: String) {
-        UserDefaults.standard.set(version,
+        AppDefaults.store.set(version,
                                   forKey: Self.selfUpdateIgnoredVersionKey)
         selfUpdateAlert = nil
     }
@@ -592,8 +604,10 @@ final class AppState: ObservableObject {
     }
 
     nonisolated static func scheduleBackgroundRefresh() {
+        #if !LCS_DYLIB
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskIdentifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 4 * 60 * 60)
         try? BGTaskScheduler.shared.submit(request)
+        #endif
     }
 }
