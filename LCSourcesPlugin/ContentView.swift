@@ -155,6 +155,7 @@ struct ContentView: View {
                         } label: {
                             Label("安装使用说明", systemImage: "arrow.up.forward.app")
                         }
+                        #if !LCS_DYLIB
                         Button {
                             Task { await state.checkSelfUpdate(manual: true) }
                         } label: {
@@ -162,6 +163,7 @@ struct ContentView: View {
                                   systemImage: "arrow.down.circle")
                         }
                         .disabled(state.isCheckingSelfUpdate)
+                        #endif
                         Divider()
                         Button {
                             if let url = URL(string: "https://github.com/HHYWYH/LC-Source-Browser") {
