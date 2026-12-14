@@ -209,11 +209,11 @@ enum LiveContainerDiscovery {
 
     static var manualSourceURLs: [URL] {
         get {
-            (UserDefaults.standard.stringArray(forKey: manualSourceURLsKey) ?? [])
+            (AppDefaults.store.stringArray(forKey: manualSourceURLsKey) ?? [])
                 .compactMap(URL.init(string:))
         }
         set {
-            UserDefaults.standard.set(newValue.map(\.absoluteString), forKey: manualSourceURLsKey)
+            AppDefaults.store.set(newValue.map(\.absoluteString), forKey: manualSourceURLsKey)
         }
     }
 
@@ -265,7 +265,7 @@ enum LiveContainerDiscovery {
     /// Failures are ignored: the cache is best-effort.
     static func cacheSourceURLs(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        UserDefaults.standard.set(urls.map(\.absoluteString),
+        AppDefaults.store.set(urls.map(\.absoluteString),
                                   forKey: cachedSourceURLsKey)
         guard let data = encodeCachedSourceURLs(urls) else { return }
         for file in cacheFileURLs("sources.json") {
@@ -284,7 +284,7 @@ enum LiveContainerDiscovery {
             let urls = decodeCachedSourceURLs(data)
             if !urls.isEmpty { return urls }
         }
-        return (UserDefaults.standard.stringArray(forKey: cachedSourceURLsKey) ?? [])
+        return (AppDefaults.store.stringArray(forKey: cachedSourceURLsKey) ?? [])
             .compactMap(parseSourceURLString)
     }
 
@@ -322,7 +322,7 @@ enum LiveContainerDiscovery {
     /// with the current truth whenever the primary scan runs.
     static func cacheInstalledApps(_ apps: [InstalledApp]) {
         guard let data = encodeCachedInstalledApps(apps) else { return }
-        UserDefaults.standard.set(data, forKey: cachedInstalledAppsKey)
+        AppDefaults.store.set(data, forKey: cachedInstalledAppsKey)
         for file in cacheFileURLs("installed.json") {
             try? FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(),
@@ -339,7 +339,7 @@ enum LiveContainerDiscovery {
             let apps = decodeCachedInstalledApps(data)
             if !apps.isEmpty { return apps }
         }
-        guard let data = UserDefaults.standard.data(forKey: cachedInstalledAppsKey) else {
+        guard let data = AppDefaults.store.data(forKey: cachedInstalledAppsKey) else {
             return []
         }
         return decodeCachedInstalledApps(data)
@@ -440,21 +440,21 @@ enum LiveContainerDiscovery {
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         let data = try url.bookmarkData(
             options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-        UserDefaults.standard.set(data, forKey: folderBookmarkKey)
+        AppDefaults.store.set(data, forKey: folderBookmarkKey)
     }
 
     static func resolveBookmarkedFolder() -> URL? {
-        guard let data = UserDefaults.standard.data(forKey: folderBookmarkKey) else { return nil }
+        guard let data = AppDefaults.store.data(forKey: folderBookmarkKey) else { return nil }
         var stale = false
         return try? URL(resolvingBookmarkData: data, options: [],
                         relativeTo: nil, bookmarkDataIsStale: &stale)
     }
 
     static func clearFolderBookmark() {
-        UserDefaults.standard.removeObject(forKey: folderBookmarkKey)
+        AppDefaults.store.removeObject(forKey: folderBookmarkKey)
     }
 
     static var hasFolderBookmark: Bool {
-        UserDefaults.standard.data(forKey: folderBookmarkKey) != nil
+        AppDefaults.store.data(forKey: folderBookmarkKey) != nil
     }
 }
