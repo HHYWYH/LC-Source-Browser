@@ -99,9 +99,18 @@ enum LiveContainerDiscovery {
 
         var preferencesSourceURLs: [URL] = []
         var localApplicationsDirExists = false
+        #if LCS_DYLIB
+        // dylib edition runs in the LiveContainer host process, so the
+        // source list is in OUR standard defaults: read it directly
+        // instead of scanning preference plists on disk.
+        preferencesSourceURLs = hostSourceURLs()
+        result.sourceURLs = preferencesSourceURLs
+        #endif
         if let homePath {
             let home = URL(fileURLWithPath: homePath, isDirectory: true)
-            preferencesSourceURLs = sourceURLs(inPreferencesOf: home)
+            if preferencesSourceURLs.isEmpty {
+                preferencesSourceURLs = sourceURLs(inPreferencesOf: home)
+            }
             result.sourceURLs = preferencesSourceURLs
             let applicationsDir = home.appendingPathComponent(
                 "Documents/Applications", isDirectory: true)
@@ -189,6 +198,15 @@ enum LiveContainerDiscovery {
     }
 
     // MARK: Sources
+
+    #if LCS_DYLIB
+    /// Source URLs straight from the host's standard defaults
+    /// (dylib edition only; in a guest app these belong to the guest).
+    static func hostSourceURLs() -> [URL] {
+        (UserDefaults.standard.stringArray(forKey: sourceURLsKey) ?? [])
+            .compactMap(parseSourceURLString)
+    }
+    #endif
 
     /// Scans `Library/Preferences/*.plist` for one containing LCAltStoreSourceURLs.
     static func sourceURLs(inPreferencesOf home: URL) -> [URL] {
