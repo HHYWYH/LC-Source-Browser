@@ -87,119 +87,24 @@ struct ContentView: View {
     var body: some View {
         let derived = derive()
         return NavigationStack {
-            VStack(spacing: 0) {
-                filterBar
-                if state.isRefreshing && !state.entries.isEmpty {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text("正在更新源…")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.bottom, 4)
-                }
-                if state.installedAppsFromCache {
-                    Text("已安装列表包含上次在主 LiveContainer 同步的缓存，在主 LiveContainer 打开一次可刷新")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                        .padding(.bottom, 4)
-                }
-                if state.sourceURLsFromCache {
-                    Text("源列表来自上次同步（副实例无法直接读取主 LC 源）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                        .padding(.bottom, 4)
-                }
-                if derived.baseCount > 0 {
-                    categoryChips(derived)
-                }
-                content(derived)
-            }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle(Self.navTitle)
-            .navigationBarTitleDisplayMode(Self.titleDisplayMode)
-            .searchable(text: $searchText, prompt: "搜索 App、开发者或 Bundle ID")
-            .toolbar {
+            Group {
                 #if LCS_DYLIB
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("源浏览器")
-                        .font(.largeTitle.weight(.bold))
-                }
+                // Custom header row (title level with the action
+                // buttons); the system navigation bar is hidden.
+                // A toolbar leading item does not work here: iOS 26
+                // collapses wide leading text into an overflow "…".
+                mainStack(derived)
+                    .toolbar(.hidden, for: .navigationBar)
+                #else
+                mainStack(derived)
+                    .navigationTitle("源浏览器")
+                    .searchable(text: $searchText, prompt: "搜索 App、开发者或 Bundle ID")
+                    .toolbar {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            headerActions
+                        }
+                    }
                 #endif
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            showingAddSource = true
-                        } label: {
-                            Label("手动添加源 URL", systemImage: "link.badge.plus")
-                        }
-                        Button {
-                            showingFolderImporter = true
-                        } label: {
-                            Label("选择 LiveContainer 文件夹", systemImage: "folder")
-                        }
-                        if state.hasManualFolder {
-                            Button(role: .destructive) {
-                                Task { await state.clearManualFolder() }
-                            } label: {
-                                Label("清除已选文件夹", systemImage: "folder.badge.minus")
-                            }
-                        }
-                        if !state.manualSourceURLs.isEmpty {
-                            Divider()
-                            ForEach(state.manualSourceURLs, id: \.absoluteString) { url in
-                                Button(role: .destructive) {
-                                    Task { await state.removeManualSource(url) }
-                                } label: {
-                                    Label("移除手动源 \(url.host ?? url.absoluteString)",
-                                          systemImage: "trash")
-                                }
-                            }
-                        }
-                        Divider()
-                        Button {
-                            showingInstalledDiagnostics = true
-                        } label: {
-                            Label("已安装识别诊断", systemImage: "stethoscope")
-                        }
-                        Button {
-                            showingInstallGuide = true
-                        } label: {
-                            Label("安装使用说明", systemImage: "arrow.up.forward.app")
-                        }
-                        #if !LCS_DYLIB
-                        Button {
-                            Task { await state.checkSelfUpdate(manual: true) }
-                        } label: {
-                            Label(state.isCheckingSelfUpdate ? "正在检查更新…" : "检查更新",
-                                  systemImage: "arrow.down.circle")
-                        }
-                        .disabled(state.isCheckingSelfUpdate)
-                        #endif
-                        Divider()
-                        Button {
-                            if let url = URL(string: "https://github.com/HHYWYH/LC-Source-Browser") {
-                                openURL(url)
-                            }
-                        } label: {
-                            Label("支持作者 · GitHub 点 Star", systemImage: "star.fill")
-                        }
-                    } label: {
-                        Image(systemName: "plus.circle")
-                    }
-                    Button {
-                        Task { await state.load(forceNetwork: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .disabled(state.isLoading)
-                }
             }
             .sheet(isPresented: $showingInstalledDiagnostics) {
                 InstalledDiagnosticsView()
@@ -273,6 +178,160 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private func mainStack(_ derived: Derived) -> some View {
+        VStack(spacing: 0) {
+            #if LCS_DYLIB
+            dylibHeader
+            dylibSearchField
+            #endif
+            filterBar
+            if state.isRefreshing && !state.entries.isEmpty {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在更新源…")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.bottom, 4)
+            }
+            if state.installedAppsFromCache {
+                Text("已安装列表包含上次在主 LiveContainer 同步的缓存，在主 LiveContainer 打开一次可刷新")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+            }
+            if state.sourceURLsFromCache {
+                Text("源列表来自上次同步（副实例无法直接读取主 LC 源）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+            }
+            if derived.baseCount > 0 {
+                categoryChips(derived)
+            }
+            content(derived)
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    /// Menu (+) and refresh actions, shared by the IPA toolbar and
+    /// the dylib custom header.
+    @ViewBuilder
+    private var headerActions: some View {
+        Menu {
+            Button {
+                showingAddSource = true
+            } label: {
+                Label("手动添加源 URL", systemImage: "link.badge.plus")
+            }
+            Button {
+                showingFolderImporter = true
+            } label: {
+                Label("选择 LiveContainer 文件夹", systemImage: "folder")
+            }
+            if state.hasManualFolder {
+                Button(role: .destructive) {
+                    Task { await state.clearManualFolder() }
+                } label: {
+                    Label("清除已选文件夹", systemImage: "folder.badge.minus")
+                }
+            }
+            if !state.manualSourceURLs.isEmpty {
+                Divider()
+                ForEach(state.manualSourceURLs, id: \.absoluteString) { url in
+                    Button(role: .destructive) {
+                        Task { await state.removeManualSource(url) }
+                    } label: {
+                        Label("移除手动源 \(url.host ?? url.absoluteString)",
+                              systemImage: "trash")
+                    }
+                }
+            }
+            Divider()
+            Button {
+                showingInstalledDiagnostics = true
+            } label: {
+                Label("已安装识别诊断", systemImage: "stethoscope")
+            }
+            Button {
+                showingInstallGuide = true
+            } label: {
+                Label("安装使用说明", systemImage: "arrow.up.forward.app")
+            }
+            #if !LCS_DYLIB
+            Button {
+                Task { await state.checkSelfUpdate(manual: true) }
+            } label: {
+                Label(state.isCheckingSelfUpdate ? "正在检查更新…" : "检查更新",
+                      systemImage: "arrow.down.circle")
+            }
+            .disabled(state.isCheckingSelfUpdate)
+            #endif
+            Divider()
+            Button {
+                if let url = URL(string: "https://github.com/HHYWYH/LC-Source-Browser") {
+                    openURL(url)
+                }
+            } label: {
+                Label("支持作者 · GitHub 点 Star", systemImage: "star.fill")
+            }
+        } label: {
+            Image(systemName: "plus.circle")
+        }
+        Button {
+            Task { await state.load(forceNetwork: true) }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+        }
+        .disabled(state.isLoading)
+    }
+
+    #if LCS_DYLIB
+    private var dylibHeader: some View {
+        HStack(alignment: .center) {
+            Text("源浏览器")
+                .font(.largeTitle.weight(.bold))
+            Spacer()
+            HStack(spacing: 20) {
+                headerActions
+            }
+            .font(.title3)
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
+    private var dylibSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("搜索 App、开发者或 Bundle ID", text: $searchText)
+                .autocorrectionDisabled()
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color(.secondarySystemFill), in: Capsule())
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+    #endif
+
     private var selfUpdateAlertTitle: String {
         switch state.selfUpdateAlert {
         case .updateAvailable(let info): return "发现新版本 v\(info.version)"
@@ -288,6 +347,9 @@ struct ContentView: View {
             var text = "源浏览器有新版本 v\(info.version) 可用。"
             if let notes = info.notesExcerpt, !notes.isEmpty {
                 text += "\n\n" + notes
+            }
+            if !text.contains("dylib") {
+                text += "\n\n另有 dylib 版可用：覆盖 LiveContainer「源」页面浏览与检测更新，带可更新数量角标，详见 Release 说明。"
             }
             return text
         case .upToDate(let current, _):
