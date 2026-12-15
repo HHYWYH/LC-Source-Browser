@@ -57,6 +57,9 @@ final class DylibCoordinator {
     private var selectedIndexObservation: NSKeyValueObservation?
     private var selectedControllerObservation: NSKeyValueObservation?
     private var hostingController: UIHostingController<DylibRootView>?
+    /// Full-frame background behind the overlay, covering the strip
+    /// above the safe area that the hosting view no longer occupies.
+    private var overlayBackgroundView: UIView?
     /// Index of LC's Sources tab, identified by title when possible
     /// (see `identifySourcesTabIndex`), not just assumed to be 0.
     private var sourcesTabIndex = 0
@@ -246,7 +249,7 @@ final class DylibCoordinator {
         if isSourcesTabSelected {
             if !hiddenForThisVisit {
                 mountOverlayIfNeeded(in: tabBarController)
-                hostingController?.view.isHidden = false
+                setOverlayHidden(false)
                 if let overlayView = hostingController?.view {
                     tabBarController.view.bringSubviewToFront(overlayView)
                 }
@@ -254,15 +257,37 @@ final class DylibCoordinator {
             }
         } else {
             hiddenForThisVisit = false
-            hostingController?.view.isHidden = true
+            setOverlayHidden(true)
         }
+    }
+
+    private func setOverlayHidden(_ hidden: Bool) {
+        hostingController?.view.isHidden = hidden
+        overlayBackgroundView?.isHidden = hidden
     }
 
     private func mountOverlayIfNeeded(in tabBarController: UITabBarController) {
         guard hostingController == nil else { return }
+        // Cover the full frame (including under the status bar) so
+        // LC's native page never peeks out above the overlay.
+        let background = UIView()
+        background.backgroundColor = .systemGroupedBackground
+        background.translatesAutoresizingMaskIntoConstraints = false
+        tabBarController.view.addSubview(background)
+        NSLayoutConstraint.activate([
+            background.topAnchor.constraint(
+                equalTo: tabBarController.view.topAnchor),
+            background.leadingAnchor.constraint(
+                equalTo: tabBarController.view.leadingAnchor),
+            background.trailingAnchor.constraint(
+                equalTo: tabBarController.view.trailingAnchor),
+            background.bottomAnchor.constraint(
+                equalTo: tabBarController.tabBar.topAnchor),
+        ])
+        overlayBackgroundView = background
         let rootView = DylibRootView(state: AppState.shared) { [weak self] in
             self?.hiddenForThisVisit = true
-            self?.hostingController?.view.isHidden = true
+            self?.setOverlayHidden(true)
         }
         let hosting = UIHostingController(rootView: rootView)
         hosting.view.backgroundColor = .systemGroupedBackground
@@ -270,8 +295,12 @@ final class DylibCoordinator {
         tabBarController.view.addSubview(hosting.view)
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
+            // Pin to the safe area, not the physical top: pinned to
+            // the top, the hosting view reports a zero top inset and
+            // SwiftUI puts the toolbar buttons up in the status bar,
+            // overlapping the Dynamic Island and untappable.
             hosting.view.topAnchor.constraint(
-                equalTo: tabBarController.view.topAnchor),
+                equalTo: tabBarController.view.safeAreaLayoutGuide.topAnchor),
             hosting.view.leadingAnchor.constraint(
                 equalTo: tabBarController.view.leadingAnchor),
             hosting.view.trailingAnchor.constraint(
