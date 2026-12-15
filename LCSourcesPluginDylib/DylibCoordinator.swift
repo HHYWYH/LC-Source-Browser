@@ -67,7 +67,7 @@ final class DylibCoordinator {
             name: UIScene.didActivateNotification, object: nil)
         center.addObserver(
             self, selector: #selector(sceneBecameAvailable),
-            name: UIScene.didConnectNotification, object: nil)
+            name: UIScene.willConnectNotification, object: nil)
         // The window may already exist (tweak loaded into a running
         // host, or scene activated before we registered).
         attachIfPossible()
