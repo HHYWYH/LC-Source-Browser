@@ -1,4 +1,4 @@
-# v1.14: IPA + dylib edition (same version, no bump; dylib toolbar safe-area fix)
+# v1.14: IPA + dylib edition (same version, no bump; dylib title alignment)
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
