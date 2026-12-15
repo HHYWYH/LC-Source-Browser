@@ -391,8 +391,8 @@ final class AppState: ObservableObject {
 
     /// Foreground check: avoid refetching sources on every scene
     /// activation (network only; the installed scan is never throttled).
-    func loadIfStale() async {
-        if let lastLoadedAt, Date().timeIntervalSince(lastLoadedAt) < 60, !entries.isEmpty {
+    func loadIfStale(minInterval: TimeInterval = 60) async {
+        if let lastLoadedAt, Date().timeIntervalSince(lastLoadedAt) < minInterval, !entries.isEmpty {
             return
         }
         await load()
