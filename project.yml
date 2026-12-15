@@ -1,4 +1,4 @@
-# v1.14: IPA + dylib edition (same version, no bump)
+# v1.14: IPA + dylib edition (same version, no bump; rebuild after UIScene fix)
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
