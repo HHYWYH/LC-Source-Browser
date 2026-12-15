@@ -100,8 +100,8 @@ latest = max(versions, key=cmp_to_key(compare))
 check(latest == "1.1.0", f"sample latest version is 1.1.0 (got {latest})")
 
 # --- dylib edition -------------------------------------------------------
-check('MARKETING_VERSION: "1.14"' in text, "version stays 1.14 (dylib ships in same release)")
-check('CURRENT_PROJECT_VERSION: "15"' in text, "build number stays 15")
+check('MARKETING_VERSION: "1.15"' in text, "version is 1.15")
+check('CURRENT_PROJECT_VERSION: "16"' in text, "build number is 16")
 check("LCSourcesPluginDylib" in text and "library.dynamic" in text,
       "project.yml has dynamic library target")
 check("LCS_DYLIB" in text, "dylib target defines LCS_DYLIB")
