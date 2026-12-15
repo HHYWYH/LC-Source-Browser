@@ -17,6 +17,17 @@ struct ContentView: View {
     @State private var showingFolderImporter = false
     @State private var folderError: String?
 
+    #if LCS_DYLIB
+    /// dylib edition: no large title (it pushed the toolbar buttons
+    /// into a separate row above the title); the title sits in the
+    /// toolbar's leading item instead, level with the buttons.
+    private static let navTitle = ""
+    private static let titleDisplayMode: NavigationBarItem.TitleDisplayMode = .inline
+    #else
+    private static let navTitle = "源浏览器"
+    private static let titleDisplayMode: NavigationBarItem.TitleDisplayMode = .large
+    #endif
+
     /// Sentinel selection for the leading "已安装" chip (not a real category).
     private static let installedCategory = "__installed__"
     private static let favoritesCategory = "__favorites__"
@@ -111,9 +122,16 @@ struct ContentView: View {
                 content(derived)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("源浏览器")
+            .navigationTitle(Self.navTitle)
+            .navigationBarTitleDisplayMode(Self.titleDisplayMode)
             .searchable(text: $searchText, prompt: "搜索 App、开发者或 Bundle ID")
             .toolbar {
+                #if LCS_DYLIB
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("源浏览器")
+                        .font(.largeTitle.weight(.bold))
+                }
+                #endif
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
                         Button {
