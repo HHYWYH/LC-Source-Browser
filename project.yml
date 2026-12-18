@@ -1,4 +1,4 @@
-# v1.15: IPA + dylib edition
+# v1.16: IPA + dylib edition
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.15"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "1.16"
+    CURRENT_PROJECT_VERSION: "17"
 targets:
   LCSourcesPlugin:
     type: application

@@ -261,6 +261,37 @@ enum InstalledAppMatching {
     }
 }
 
+/// Release-notes text handling (pure, unit-tested).
+enum ReleaseNotes {
+    /// Trimmed text, or nil when nil/blank. Normalizes CRLF (common in
+    /// GitHub-sourced notes) to LF so rendering and comparison agree.
+    static func cleaned(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let text = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    /// Notes to display alongside an introduction: nil when the notes
+    /// are blank or duplicate the introduction (ignoring surrounding
+    /// whitespace and line-ending differences).
+    static func displayText(notes: String?, introduction: String?) -> String? {
+        guard let notes = cleaned(notes) else { return nil }
+        if let introduction = cleaned(introduction), introduction == notes {
+            return nil
+        }
+        return notes
+    }
+
+    /// Long notes start collapsed in the detail page.
+    static func isLong(_ text: String) -> Bool {
+        text.count > 600
+            || text.components(separatedBy: "\n").count > 12
+    }
+}
+
 // MARK: - Flattened list entry (one app from one source)
 
 struct AppEntry: Identifiable, Sendable, Equatable {
@@ -286,6 +317,10 @@ struct AppEntry: Identifiable, Sendable, Equatable {
     var screenshotURLs: [URL]
     var downloadURL: URL?
     var introduction: String?
+    /// Latest version's release notes, shown in their own detail
+    /// section. Nil when absent/blank or identical to the introduction
+    /// (some sources copy the same text into both fields).
+    var latestReleaseNotes: String?
     var shortDescription: String?
     var categoryName: String?
     var formattedSize: String?
@@ -317,19 +352,21 @@ struct AppEntry: Identifiable, Sendable, Equatable {
         let download = URLResolving.resolve(latest?.downloadURLString,
                                             relativeTo: sourceURL)
         self.downloadURL = download
-        let intro: String?
-        if let text = app.localizedDescription, !text.isEmpty {
-            intro = text
-        } else if let text = latest?.localizedDescription, !text.isEmpty {
-            intro = text
-        } else {
-            intro = app.subtitle
-        }
+        // Introduction is the app-level description only. Release notes
+        // get their own section; previously they were hidden whenever an
+        // introduction existed, and mislabeled as the introduction when
+        // it did not.
+        let intro = ReleaseNotes.cleaned(app.localizedDescription)
+            ?? ReleaseNotes.cleaned(app.subtitle)
         self.introduction = intro
-        if let text = app.subtitle, !text.isEmpty {
+        self.latestReleaseNotes = ReleaseNotes.displayText(
+            notes: latest?.localizedDescription, introduction: intro)
+        if let text = ReleaseNotes.cleaned(app.subtitle) {
             self.shortDescription = text
         } else {
-            self.shortDescription = intro
+            // Cards keep the old fallback chain so list descriptions do
+            // not regress for sources that only provide release notes.
+            self.shortDescription = intro ?? self.latestReleaseNotes
         }
         self.categoryName = Self.localizedCategory(app.category)
         self.formattedSize = latest?.size.map(Self.formatSize)
@@ -476,6 +513,8 @@ struct AppEntry: Identifiable, Sendable, Equatable {
             && lhs.showsNewBadge == rhs.showsNewBadge
             && lhs.metaText == rhs.metaText
             && lhs.shortDescription == rhs.shortDescription
+            && lhs.introduction == rhs.introduction
+            && lhs.latestReleaseNotes == rhs.latestReleaseNotes
     }
 }
 

@@ -17,6 +17,8 @@ struct AppDetailView: View {
     @State private var isDownloadingIPA = false
     @State private var shareItem: ShareItem?
     @State private var downloadError: String?
+    /// Version-history row indices whose release notes are expanded.
+    @State private var expandedVersionNotes: Set<Int> = []
 
     var body: some View {
         NavigationStack {
@@ -33,12 +35,18 @@ struct AppDetailView: View {
                         }
                     }
                     if let introduction = currentEntry.introduction,
-                       introduction != currentEntry.app.subtitle {
+                       introduction != ReleaseNotes.cleaned(currentEntry.app.subtitle) {
                         section("简介") {
                             Text(introduction)
                                 .font(.body)
                                 .lineSpacing(4)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if let notes = currentEntry.latestReleaseNotes,
+                       let version = currentEntry.latestVersion {
+                        section("发布说明 · v\(version.version)") {
+                            ReleaseNotesText(text: notes)
                         }
                     }
                     section("信息") {
@@ -397,7 +405,8 @@ struct AppDetailView: View {
         VStack(spacing: 0) {
             ForEach(Array(currentEntry.versionsDescending.enumerated()),
                     id: \.offset) { index, version in
-                HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(versionText(version))
@@ -430,6 +439,28 @@ struct AppDetailView: View {
                             .fontWeight(.semibold)
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                    }
+                    }
+                    if let notes = ReleaseNotes.cleaned(version.localizedDescription) {
+                        Button {
+                            if expandedVersionNotes.contains(index) {
+                                expandedVersionNotes.remove(index)
+                            } else {
+                                expandedVersionNotes.insert(index)
+                            }
+                        } label: {
+                            Label(expandedVersionNotes.contains(index)
+                                  ? "收起发布说明" : "发布说明",
+                                  systemImage: expandedVersionNotes.contains(index)
+                                      ? "chevron.up" : "chevron.down")
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                        if expandedVersionNotes.contains(index) {
+                            ReleaseNotesText(text: notes)
+                        }
                     }
                 }
                 .padding(.vertical, 8)
@@ -507,6 +538,74 @@ struct AppDetailView: View {
         .font(.subheadline)
         .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// Release notes rendered as Markdown (inline syntax, line breaks
+/// preserved), with long notes collapsed until expanded. Falls back to
+/// plain text if Markdown parsing fails, so malformed notes from a
+/// source can never blank the section.
+private struct ReleaseNotesText: View {
+    let text: String
+    @State private var expanded = false
+
+    private var isLong: Bool { ReleaseNotes.isLong(text) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Self.attributed(text))
+                .font(.body)
+                .lineSpacing(4)
+                .lineLimit(isLong && !expanded ? 12 : nil)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            if isLong {
+                Button(expanded ? "收起" : "展开全部") {
+                    expanded.toggle()
+                }
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+            }
+        }
+    }
+
+    static func attributed(_ text: String) -> AttributedString {
+        let linked = linkifyBareURLs(text)
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible)
+        if let parsed = try? AttributedString(markdown: linked, options: options),
+           !parsed.characters.isEmpty {
+            return parsed
+        }
+        return AttributedString(text)
+    }
+
+    /// Wrap bare http(s) URLs in Markdown link syntax so they stay
+    /// tappable; URLs already inside []() or <> are left alone.
+    private static func linkifyBareURLs(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(
+            pattern: "(?<![(\\[<])https?://[^\\s<>\\]\\)]+") else {
+            return text
+        }
+        var result = text
+        let matches = regex.matches(
+            in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: result) else { continue }
+            var url = String(result[range])
+            // Trailing sentence punctuation is not part of the URL.
+            while let last = url.last, ".,;:!?，。；：！？".contains(last) {
+                url.removeLast()
+            }
+            guard url.contains("://"), url.count > 10 else { continue }
+            let suffix = String(result[range].dropFirst(url.count))
+            result.replaceSubrange(range, with: "[\(url)](\(url))\(suffix)")
+        }
+        return result
     }
 }
 

@@ -115,6 +115,82 @@ final class SourceDecodingTests: XCTestCase {
     }
 }
 
+final class ReleaseNotesTests: XCTestCase {
+    private func entry(_ json: String) throws -> AppEntry {
+        let source = try JSONDecoder().decode(
+            AltStoreSource.self, from: Data(json.utf8))
+        return AppEntry(app: source.apps[0], sourceName: "S",
+                        sourceURL: URL(string: "https://example.com/s.json")!,
+                        installed: nil)
+    }
+
+    func testNotesShownAlongsideIntroduction() throws {
+        let entry = try entry("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a",
+          "localizedDescription": "Intro",
+          "versions": [{"version": "1.0",
+                        "localizedDescription": "What is new",
+                        "downloadURL": "https://example.com/a.ipa"}]}]}
+        """)
+        XCTAssertEqual(entry.introduction, "Intro")
+        XCTAssertEqual(entry.latestReleaseNotes, "What is new")
+    }
+
+    func testNotesNotMislabeledAsIntroduction() throws {
+        let entry = try entry("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a",
+          "subtitle": "Short",
+          "versions": [{"version": "1.0",
+                        "localizedDescription": "What is new",
+                        "downloadURL": "https://example.com/a.ipa"}]}]}
+        """)
+        XCTAssertEqual(entry.introduction, "Short")
+        XCTAssertEqual(entry.latestReleaseNotes, "What is new")
+        XCTAssertEqual(entry.shortDescription, "Short")
+    }
+
+    func testDuplicateNotesAreHidden() throws {
+        let entry = try entry("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a",
+          "localizedDescription": "Same text",
+          "versions": [{"version": "1.0",
+                        "localizedDescription": "  Same text\\r\\n",
+                        "downloadURL": "https://example.com/a.ipa"}]}]}
+        """)
+        XCTAssertEqual(entry.introduction, "Same text")
+        XCTAssertNil(entry.latestReleaseNotes)
+    }
+
+    func testBlankNotesAreHiddenAndCardFallbackKept() throws {
+        let blank = try entry("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a",
+          "versions": [{"version": "1.0", "localizedDescription": "  \\n ",
+                        "downloadURL": "https://example.com/a.ipa"}]}]}
+        """)
+        XCTAssertNil(blank.latestReleaseNotes)
+
+        let notesOnly = try entry("""
+        {"apps": [{"name": "A", "bundleIdentifier": "com.example.a",
+          "versions": [{"version": "1.0",
+                        "localizedDescription": "Only notes",
+                        "downloadURL": "https://example.com/a.ipa"}]}]}
+        """)
+        XCTAssertNil(notesOnly.introduction)
+        XCTAssertEqual(notesOnly.latestReleaseNotes, "Only notes")
+        XCTAssertEqual(notesOnly.shortDescription, "Only notes")
+    }
+
+    func testCleanedAndLengthHelpers() {
+        XCTAssertEqual(ReleaseNotes.cleaned(" a\r\nb\r"), "a\nb")
+        XCTAssertNil(ReleaseNotes.cleaned(" \n "))
+        XCTAssertNil(ReleaseNotes.cleaned(nil))
+        XCTAssertFalse(ReleaseNotes.isLong("short"))
+        XCTAssertTrue(ReleaseNotes.isLong(String(repeating: "x", count: 601)))
+        XCTAssertTrue(ReleaseNotes.isLong(
+            (1...13).map { "line \($0)" }.joined(separator: "\n")))
+    }
+}
+
 final class UpdateDetectionTests: XCTestCase {
     private func entry(installedVersion: String?, installedBuild: String? = nil,
                        sourceVersion: String, sourceBuild: String? = nil) throws -> AppEntry {
