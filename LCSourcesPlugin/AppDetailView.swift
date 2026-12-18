@@ -459,7 +459,9 @@ struct AppDetailView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.accentColor)
                         if expandedVersionNotes.contains(index) {
-                            ReleaseNotesText(text: notes)
+                            ReleaseNotesText(
+                                text: notes,
+                                boxBackground: Color(.systemGroupedBackground))
                         }
                     }
                 }
@@ -541,12 +543,18 @@ struct AppDetailView: View {
     }
 }
 
-/// Release notes rendered as Markdown (inline syntax, line breaks
-/// preserved), with long notes collapsed until expanded. Falls back to
-/// plain text if Markdown parsing fails, so malformed notes from a
-/// source can never blank the section.
+/// Release notes in a rounded card, rendered as Markdown (inline
+/// syntax, line breaks preserved), with long notes collapsed until
+/// expanded. Falls back to plain text if Markdown parsing fails, so
+/// malformed notes from a source can never blank the section.
 private struct ReleaseNotesText: View {
     let text: String
+    /// Card background for the notes box. The detail-page section sits
+    /// on the grouped page background, so it uses the secondary card
+    /// color like the info section; notes expanded inside the version
+    /// history card pass the page color instead so the inner box stays
+    /// distinguishable from the outer card.
+    var boxBackground: Color = Color(.secondarySystemGroupedBackground)
     @State private var expanded = false
 
     private var isLong: Bool { ReleaseNotes.isLong(text) }
@@ -569,6 +577,9 @@ private struct ReleaseNotesText: View {
                 .foregroundStyle(Color.accentColor)
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(boxBackground, in: RoundedRectangle(cornerRadius: 16))
     }
 
     static func attributed(_ text: String) -> AttributedString {
