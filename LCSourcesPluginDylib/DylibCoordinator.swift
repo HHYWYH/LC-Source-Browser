@@ -262,6 +262,13 @@ final class DylibCoordinator {
     }
 
     private func setOverlayHidden(_ hidden: Bool) {
+        if hidden {
+            // Leaving the Sources tab: let the overlay dismiss the
+            // keyboard if its search field is empty.
+            NotificationCenter.default.post(
+                name: Notification.Name("LCSOverlayWillHide"),
+                object: nil)
+        }
         hostingController?.view.isHidden = hidden
         overlayBackgroundView?.isHidden = hidden
     }

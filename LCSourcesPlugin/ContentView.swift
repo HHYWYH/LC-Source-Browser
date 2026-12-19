@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var showingInstalledDiagnostics = false
     @State private var installFailureEntry: AppEntry?
     @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
     @State private var selectedSource: String? // nil = all sources
     @State private var selectedCategory: String? // nil = all categories
     @State private var onlyUpdates = false
@@ -178,6 +179,18 @@ struct ContentView: View {
         }
     }
 
+    /// Dismiss the keyboard when the search field is empty, so
+    /// scrolling the list or leaving the Sources tab does not leave
+    /// the keyboard covering the screen. With text entered the
+    /// keyboard stays, since the user is mid-search.
+    private func dismissKeyboardIfSearchEmpty() {
+        guard searchText.isEmpty else { return }
+        searchFocused = false
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil, from: nil, for: nil)
+    }
+
     @ViewBuilder
     private func mainStack(_ derived: Derived) -> some View {
         VStack(spacing: 0) {
@@ -219,6 +232,10 @@ struct ContentView: View {
             content(derived)
         }
         .background(Color(.systemGroupedBackground))
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name("LCSOverlayWillHide"))) { _ in
+            dismissKeyboardIfSearchEmpty()
+        }
     }
 
     /// Menu (+) and refresh actions, shared by the IPA toolbar and
@@ -315,6 +332,7 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             TextField("搜索 App、开发者或 Bundle ID", text: $searchText)
                 .autocorrectionDisabled()
+                .focused($searchFocused)
             if !searchText.isEmpty {
                 Button {
                     searchText = ""
@@ -507,6 +525,10 @@ struct ContentView: View {
                 .padding(.vertical, 12)
             }
             .refreshable { await state.load(forceNetwork: true) }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { _ in dismissKeyboardIfSearchEmpty() }
+            )
             .overlay(alignment: .bottom) {
                 if !state.errors.isEmpty {
                     Text("\(state.errors.count) 个源读取失败，下拉可重试")
