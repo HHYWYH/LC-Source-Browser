@@ -17,7 +17,10 @@ final class VersionComparatorTests: XCTestCase {
 
     func testNonNumericSegments() {
         XCTAssertEqual(VersionComparator.compare("1.0a", "1.0b"), .orderedAscending)
-        XCTAssertEqual(VersionComparator.compare("1.0-beta", "1.0"), .orderedDescending)
+        XCTAssertEqual(VersionComparator.compare("1.0-beta", "1.0"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compare("1.0-beta2", "1.0-beta10"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compare("1.0-beta", "1.0-rc1"), .orderedAscending)
+        XCTAssertEqual(VersionComparator.compare("1.1-beta", "1.0"), .orderedDescending)
     }
 
     func testBuildComparison() {
@@ -705,5 +708,21 @@ final class PrecomputedEntryTests: XCTestCase {
                                                     newHash: hash))
         XCTAssertFalse(SourceCacheLogic.isUnchanged(cachedHash: "",
                                                     newHash: hash))
+    }
+}
+
+final class SourcePreferencesTests: XCTestCase {
+    func testEmptyListDiffersFromMissingKey() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        let prefs = home.appendingPathComponent("Library/Preferences")
+        try FileManager.default.createDirectory(at: prefs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        XCTAssertNil(LiveContainerDiscovery.sourceURLs(inPreferencesOf: home))
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: [LiveContainerDiscovery.sourceURLsKey: [String]()],
+            format: .xml, options: 0)
+        try data.write(to: prefs.appendingPathComponent("lc.plist"))
+        XCTAssertEqual(LiveContainerDiscovery.sourceURLs(inPreferencesOf: home), [])
     }
 }

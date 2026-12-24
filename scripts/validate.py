@@ -76,7 +76,28 @@ def compare_segment(a, b):
 
 
 def compare(a, b):
-    left, right = segments(a), segments(b)
+    (left, lpre), (right, rpre) = split_pre(segments(a)), split_pre(segments(b))
+    core = compare_list(left, right)
+    if core or not (lpre or rpre):
+        return core
+    if not lpre or not rpre:
+        return 1 if not lpre else -1
+    return compare_list(lpre, rpre)
+
+
+PRE = {"dev": "0", "alpha": "1", "beta": "2", "pre": "3", "preview": "3", "rc": "4"}
+
+
+def split_pre(parts):
+    for i, part in enumerate(parts):
+        m = re.fullmatch(r"([A-Za-z]+)(\d*)", part)
+        if m and m[1].lower() in PRE:
+            pre = [PRE[m[1].lower()]] + ([m[2]] if m[2] else []) + parts[i + 1:]
+            return parts[:i], pre
+    return parts, []
+
+
+def compare_list(left, right):
     for i in range(max(len(left), len(right))):
         result = compare_segment(
             left[i] if i < len(left) else "0",
@@ -90,6 +111,8 @@ cases = [
     ("1.9.0", "1.10.0", -1), ("2.0", "1.99.99", 1), ("1.0", "1.0.0", 0),
     ("1.0", "1.0.1", -1), ("v1.2.3", "1.2.3", 0), ("1.2-3", "1.2.4", -1),
     ("1_2", "1.10", -1), ("1.0a", "1.0b", -1),
+    ("1.0-beta", "1.0", -1), ("1.0-beta2", "1.0-beta10", -1),
+    ("1.0-beta", "1.0-rc1", -1), ("1.1-beta", "1.0", 1),
 ]
 for a, b, expected in cases:
     check(compare(a, b) == expected, f"compare({a!r}, {b!r}) == {expected}")
@@ -101,7 +124,7 @@ check(latest == "1.1.0", f"sample latest version is 1.1.0 (got {latest})")
 
 # --- dylib edition -------------------------------------------------------
 check('MARKETING_VERSION: "1.16"' in text, "version is 1.16")
-check('CURRENT_PROJECT_VERSION: "17"' in text, "build number is 17")
+check('CURRENT_PROJECT_VERSION: "19"' in text, "build number is 19")
 check("LCSourcesPluginDylib" in text and "library.dynamic" in text,
       "project.yml has dynamic library target")
 check("LCS_DYLIB" in text, "dylib target defines LCS_DYLIB")

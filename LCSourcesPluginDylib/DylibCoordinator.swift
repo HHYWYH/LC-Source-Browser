@@ -119,7 +119,7 @@ final class DylibCoordinator {
     @objc private func hostDefaultsChanged(_ notification: Notification) {
         // didChange fires for every host-defaults write; only react
         // when the source list itself actually changed, debounced.
-        let current = LiveContainerDiscovery.hostSourceURLs()
+        let current = LiveContainerDiscovery.hostSourceURLs() ?? []
         // AppState.sourceURLs also includes manually added sources;
         // exclude those so they do not look like a host-side change.
         let known = Set(AppState.shared.sourceURLs)

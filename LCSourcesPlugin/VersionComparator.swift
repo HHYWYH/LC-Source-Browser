@@ -7,8 +7,38 @@ import Foundation
 /// - missing trailing segments count as 0, so 1.0 == 1.0.0 < 1.0.1
 enum VersionComparator {
     static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
-        let a = segments(of: lhs)
-        let b = segments(of: rhs)
+        let left = split(segments(of: lhs))
+        let right = split(segments(of: rhs))
+        let core = compareList(left.core, right.core)
+        if core != .orderedSame { return core }
+        // Same core: "1.0-beta" < "1.0".
+        switch (left.pre.isEmpty, right.pre.isEmpty) {
+        case (true, true): return .orderedSame
+        case (true, false): return .orderedDescending
+        case (false, true): return .orderedAscending
+        case (false, false): return compareList(left.pre, right.pre)
+        }
+    }
+
+    private static let preReleaseRank = [
+        "dev": "0", "alpha": "1", "beta": "2", "pre": "3", "preview": "3", "rc": "4",
+    ]
+
+    /// Splits at the first pre-release marker; "beta10" becomes rank 2, then 10.
+    private static func split(_ segments: [String]) -> (core: [String], pre: [String]) {
+        for (index, segment) in segments.enumerated() {
+            let word = String(segment.prefix(while: \.isLetter)).lowercased()
+            let number = String(segment.dropFirst(word.count))
+            guard let rank = preReleaseRank[word],
+                  number.allSatisfy(\.isNumber) else { continue }
+            let pre = [rank] + (number.isEmpty ? [] : [number])
+                + segments[(index + 1)...]
+            return (Array(segments[..<index]), pre)
+        }
+        return (segments, [])
+    }
+
+    private static func compareList(_ a: [String], _ b: [String]) -> ComparisonResult {
         for index in 0..<max(a.count, b.count) {
             let left = index < a.count ? a[index] : "0"
             let right = index < b.count ? b[index] : "0"

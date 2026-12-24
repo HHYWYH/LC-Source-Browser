@@ -243,8 +243,11 @@ enum InstalledAppMatching {
             for identifier in app.allBundleIdentifiers {
                 let key = BundleID.normalized(identifier)
                 if let existing = result[key] {
-                    if VersionComparator.compare(existing.version ?? "0",
-                                                 app.version ?? "0") == .orderedAscending {
+                    let order = VersionComparator.compare(existing.version ?? "0",
+                                                          app.version ?? "0")
+                    if order == .orderedAscending || (order == .orderedSame
+                        && VersionComparator.compareBuild(existing.buildVersion,
+                                                          app.buildVersion) == .orderedAscending) {
                         result[key] = app
                     }
                 } else {
@@ -501,6 +504,8 @@ struct AppEntry: Identifiable, Sendable, Equatable {
             && lhs.isFavorite == rhs.isFavorite
             && lhs.updateIgnored == rhs.updateIgnored
             && lhs.latestVersion == rhs.latestVersion
+            && lhs.versionsDescending == rhs.versionsDescending
+            && lhs.screenshotURLs == rhs.screenshotURLs
             && lhs.app.name == rhs.app.name
             && lhs.app.bundleIdentifier == rhs.app.bundleIdentifier
             && lhs.app.developerName == rhs.app.developerName
@@ -689,14 +694,17 @@ enum Flexible {
         if let value = try? c.decodeIfPresent(String.self, forKey: key) { return value }
         if let value = try? c.decodeIfPresent(Int.self, forKey: key) { return String(value) }
         if let value = try? c.decodeIfPresent(Double.self, forKey: key) {
-            return value == value.rounded() ? String(Int(value)) : String(value)
+            if let whole = Int(exactly: value) { return String(whole) }
+            return String(value)
         }
         return nil
     }
 
     static func decodeInt64<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int64? {
         if let value = try? c.decodeIfPresent(Int64.self, forKey: key) { return value }
-        if let value = try? c.decodeIfPresent(Double.self, forKey: key) { return Int64(value) }
+        if let value = try? c.decodeIfPresent(Double.self, forKey: key) {
+            return Int64(exactly: value.rounded(.towardZero))
+        }
         if let value = try? c.decodeIfPresent(String.self, forKey: key) { return Int64(value) }
         return nil
     }

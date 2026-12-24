@@ -97,21 +97,22 @@ enum LiveContainerDiscovery {
             }
         }
 
-        var preferencesSourceURLs: [URL] = []
+        // nil = key not found (unreadable); [] = user has no sources.
+        var preferences: [URL]?
         var localApplicationsDirExists = false
         #if LCS_DYLIB
         // dylib edition runs in the LiveContainer host process, so the
         // source list is in OUR standard defaults: read it directly
         // instead of scanning preference plists on disk.
-        preferencesSourceURLs = hostSourceURLs()
-        result.sourceURLs = preferencesSourceURLs
+        preferences = hostSourceURLs()
+        result.sourceURLs = preferences ?? []
         #endif
         if let homePath {
             let home = URL(fileURLWithPath: homePath, isDirectory: true)
-            if preferencesSourceURLs.isEmpty {
-                preferencesSourceURLs = sourceURLs(inPreferencesOf: home)
+            if preferences == nil {
+                preferences = sourceURLs(inPreferencesOf: home)
             }
-            result.sourceURLs = preferencesSourceURLs
+            result.sourceURLs = preferences ?? []
             let applicationsDir = home.appendingPathComponent(
                 "Documents/Applications", isDirectory: true)
             localApplicationsDirExists = FileManager.default
@@ -148,11 +149,11 @@ enum LiveContainerDiscovery {
             if let appsDir = applicationsDirectory(under: folder) {
                 scan(appsDir)
             }
-            if result.sourceURLs.isEmpty {
+            if preferences == nil {
                 // The picked folder may be LC's Documents or its HOME.
                 for candidate in [folder, folder.deletingLastPathComponent()] {
-                    let urls = sourceURLs(inPreferencesOf: candidate)
-                    if !urls.isEmpty { result.sourceURLs = urls; break }
+                    if let urls = sourceURLs(inPreferencesOf: candidate),
+                       !urls.isEmpty { result.sourceURLs = urls; break }
                 }
             }
         }
@@ -162,7 +163,7 @@ enum LiveContainerDiscovery {
         // its own preferences are empty. So whenever we do read sources
         // from preferences, cache them where every instance can reach
         // them, and fall back to that cache when preferences yield none.
-        if !result.sourceURLs.isEmpty {
+        if preferences != nil || !result.sourceURLs.isEmpty {
             cacheSourceURLs(result.sourceURLs)
         } else {
             let cached = cachedSourceURLs()
@@ -180,7 +181,7 @@ enum LiveContainerDiscovery {
         // (which also stops uninstalled apps lingering in the cache).
         // Otherwise merge the cache in, preferring live-scanned copies.
         result.scannedInstalledCount = scanned.count
-        let isPrimaryInstance = !preferencesSourceURLs.isEmpty
+        let isPrimaryInstance = preferences?.isEmpty == false
         if isPrimaryInstance && localApplicationsDirExists {
             cacheInstalledApps(scanned)
             result.installedApps = scanned
@@ -202,17 +203,18 @@ enum LiveContainerDiscovery {
     #if LCS_DYLIB
     /// Source URLs straight from the host's standard defaults
     /// (dylib edition only; in a guest app these belong to the guest).
-    static func hostSourceURLs() -> [URL] {
-        (UserDefaults.standard.stringArray(forKey: sourceURLsKey) ?? [])
+    static func hostSourceURLs() -> [URL]? {
+        UserDefaults.standard.stringArray(forKey: sourceURLsKey)?
             .compactMap(parseSourceURLString)
     }
     #endif
 
     /// Scans `Library/Preferences/*.plist` for one containing LCAltStoreSourceURLs.
-    static func sourceURLs(inPreferencesOf home: URL) -> [URL] {
+    static func sourceURLs(inPreferencesOf home: URL) -> [URL]? {
         let prefsDir = home.appendingPathComponent("Library/Preferences", isDirectory: true)
         guard let files = try? FileManager.default.contentsOfDirectory(
-            at: prefsDir, includingPropertiesForKeys: nil) else { return [] }
+            at: prefsDir, includingPropertiesForKeys: nil) else { return nil }
+        var foundKey = false
         for file in files where file.pathExtension.lowercased() == "plist" {
             guard let data = try? Data(contentsOf: file),
                   let object = try? PropertyListSerialization.propertyList(
@@ -221,8 +223,9 @@ enum LiveContainerDiscovery {
                   let strings = dict[sourceURLsKey] as? [String] else { continue }
             let urls = strings.compactMap(parseSourceURLString)
             if !urls.isEmpty { return urls }
+            foundKey = true
         }
-        return []
+        return foundKey ? [] : nil
     }
 
     static var manualSourceURLs: [URL] {
@@ -282,7 +285,6 @@ enum LiveContainerDiscovery {
     /// the primary's preferences) can still show the added sources.
     /// Failures are ignored: the cache is best-effort.
     static func cacheSourceURLs(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
         AppDefaults.store.set(urls.map(\.absoluteString),
                                   forKey: cachedSourceURLsKey)
         guard let data = encodeCachedSourceURLs(urls) else { return }
@@ -299,8 +301,9 @@ enum LiveContainerDiscovery {
     static func cachedSourceURLs() -> [URL] {
         for file in cacheFileURLs("sources.json") {
             guard let data = try? Data(contentsOf: file) else { continue }
-            let urls = decodeCachedSourceURLs(data)
-            if !urls.isEmpty { return urls }
+            if (try? JSONDecoder().decode([String].self, from: data)) != nil {
+                return decodeCachedSourceURLs(data)
+            }
         }
         return (AppDefaults.store.stringArray(forKey: cachedSourceURLsKey) ?? [])
             .compactMap(parseSourceURLString)

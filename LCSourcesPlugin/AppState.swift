@@ -222,12 +222,28 @@ final class AppState: ObservableObject {
     /// publishes once at the end only if some source actually changed.
     /// `forceNetwork` (pull-to-refresh) skips conditional revalidation.
     func load(forceNetwork: Bool = false) async {
-        guard !isLoading else { return }
-        isLoading = true
-        defer {
-            isLoading = false
-            isRefreshing = false
+        if isLoading {
+            // Remember the request; the running load repeats once.
+            reloadRequested = true
+            forceRequested = forceRequested || forceNetwork
+            return
         }
+        isLoading = true
+        defer { isLoading = false }
+        var force = forceNetwork
+        repeat {
+            reloadRequested = false
+            forceRequested = false
+            await performLoad(forceNetwork: force)
+            force = forceRequested
+        } while reloadRequested
+    }
+
+    private var reloadRequested = false
+    private var forceRequested = false
+
+    private func performLoad(forceNetwork: Bool) async {
+        defer { isRefreshing = false }
 
         // Instant cache pass, before discovery: reopening shows the
         // previous list immediately instead of 正在读取源.
@@ -284,10 +300,8 @@ final class AppState: ObservableObject {
             if seen.insert(url.absoluteString).inserted { urls.append(url) }
         }
         sourceURLs = urls
-        if !urls.isEmpty {
-            AppDefaults.store.set(urls.map(\.absoluteString),
-                                      forKey: Self.lastSourceURLsKey)
-        }
+        AppDefaults.store.set(urls.map(\.absoluteString),
+                              forKey: Self.lastSourceURLsKey)
 
         guard !urls.isEmpty else {
             assignEntries([])
