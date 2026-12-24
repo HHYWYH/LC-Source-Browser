@@ -102,7 +102,10 @@ enum SelfUpdateLogic {
             else if ch == ">" { inTag = false }
             else if !inTag { text.append(ch) }
         }
-        text = text.replacingOccurrences(of: "&amp;", with: "&")
+        // Atom double-escapes: &amp;amp; -> &amp; -> &. Decode until stable.
+        while text.contains("&amp;") {
+            text = text.replacingOccurrences(of: "&amp;", with: "&")
+        }
         return notesExcerpt(from: text)
     }
 

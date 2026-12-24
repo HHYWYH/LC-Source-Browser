@@ -6,7 +6,7 @@ import Foundation
 @MainActor
 final class AppState: ObservableObject {
     static let shared = AppState()
-    static let refreshTaskIdentifier = "com.jhon.lcsourcesplugin.refresh"
+    nonisolated static let refreshTaskIdentifier = "com.jhon.lcsourcesplugin.refresh"
 
     @Published private(set) var entries: [AppEntry] = []
     /// Maintained alongside `entries` so the filter bar does not
