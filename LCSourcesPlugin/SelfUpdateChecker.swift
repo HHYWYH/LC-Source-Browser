@@ -133,21 +133,21 @@ enum SelfUpdateError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .httpStatus(let code, let what):
-            return "无法获取最新版本信息：\(what)返回 HTTP \(code)，请稍后重试。"
+            return L10n.t("无法获取最新版本信息：\(what)返回 HTTP \(code)，请稍后重试。", "Couldn't get the latest version info: \(what) returned HTTP \(code). Please try again later.")
         case .cannotParse(let what):
-            return "无法获取最新版本信息：\(what)返回内容无法解析，请稍后重试。"
+            return L10n.t("无法获取最新版本信息：\(what)返回内容无法解析，请稍后重试。", "Couldn't get the latest version info: \(what) returned unparsable content. Please try again later.")
         case .transport(let error):
-            return "无法获取最新版本信息：网络错误（\(error.code.rawValue)），请检查网络后重试。"
+            return L10n.t("无法获取最新版本信息：网络错误（\(error.code.rawValue)），请检查网络后重试。", "Couldn't get the latest version info: network error (\(error.code.rawValue)). Check your connection and try again.")
         case .combined(let first, let second):
-            return "无法获取最新版本信息：\(first)；备用方式也失败（\(second)）。"
+            return L10n.t("无法获取最新版本信息：\(first)；备用方式也失败（\(second)）。", "Couldn't get the latest version info: \(first); the fallback also failed (\(second)).")
         }
     }
 
     var shortReason: String {
         switch self {
         case .httpStatus(let code, let what): return "\(what) HTTP \(code)"
-        case .cannotParse(let what): return "\(what)无法解析"
-        case .transport(let error): return "网络错误 \(error.code.rawValue)"
+        case .cannotParse(let what): return L10n.t("\(what)无法解析", "\(what) couldn't be parsed")
+        case .transport(let error): return L10n.t("网络错误 \(error.code.rawValue)", "Network error \(error.code.rawValue)")
         case .combined(let first, _): return first
         }
     }
@@ -215,12 +215,12 @@ enum SelfUpdateChecker {
         }
         _ = data // page body unused; only the redirect target matters
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw SelfUpdateError.httpStatus(http.statusCode, "GitHub 发布页")
+            throw SelfUpdateError.httpStatus(http.statusCode, L10n.t("GitHub 发布页", "GitHub release page"))
         }
         guard let finalURL = response.url,
               let tag = SelfUpdateLogic.tag(fromReleasePageURL: finalURL),
               let version = SelfUpdateLogic.version(fromTag: tag) else {
-            throw SelfUpdateError.cannotParse("GitHub 发布页")
+            throw SelfUpdateError.cannotParse(L10n.t("GitHub 发布页", "GitHub release page"))
         }
         // Notes are best-effort; their failure must not fail the check.
         let notes = await fetchNotesExcerpt(session: session)

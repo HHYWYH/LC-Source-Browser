@@ -144,8 +144,8 @@ enum SourceService {
 
         var errorDescription: String? {
             switch self {
-            case .badStatus(let code): return "服务器返回 HTTP \(code)"
-            case .decodeFailed(let detail): return "源 JSON 解析失败：\(detail)"
+            case .badStatus(let code): return L10n.t("服务器返回 HTTP \(code)", "Server returned HTTP \(code)")
+            case .decodeFailed(let detail): return L10n.t("源 JSON 解析失败：\(detail)", "Failed to parse source JSON: \(detail)")
             }
         }
     }

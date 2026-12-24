@@ -348,7 +348,7 @@ struct DylibRootView: View {
             Button {
                 onShowNativeSources()
             } label: {
-                Label("LC 原生源页", systemImage: "eye.slash")
+                Label(L10n.t("LC 原生源页", "LC Sources"), systemImage: "eye.slash")
                     .font(.footnote)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

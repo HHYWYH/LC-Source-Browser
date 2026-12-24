@@ -29,8 +29,8 @@ enum NotificationManager {
             notified.insert(key)
 
             let content = UNMutableNotificationContent()
-            content.title = "\(update.name) 有新版本"
-            content.body = "已安装 \(update.info.installedVersion)，源中最新 \(update.info.latestVersion)，打开「源浏览器」查看并更新。"
+            content.title = L10n.t("\(update.name) 有新版本", "\(update.name) update available")
+            content.body = L10n.t("已安装 \(update.info.installedVersion)，源中最新 \(update.info.latestVersion)，打开「源浏览器」查看并更新。", "Installed \(update.info.installedVersion), latest in source \(update.info.latestVersion). Open Source Browser to view and update.")
             content.sound = .default
             let request = UNNotificationRequest(
                 identifier: "update-\(key)", content: content, trigger: nil)

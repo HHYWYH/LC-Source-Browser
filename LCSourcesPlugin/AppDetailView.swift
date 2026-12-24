@@ -30,13 +30,13 @@ struct AppDetailView: View {
                     }
                     installButtons
                     if !currentEntry.screenshotURLs.isEmpty {
-                        section("截图") {
+                        section(L10n.t("截图", "Screenshots")) {
                             screenshotsCarousel
                         }
                     }
                     if let introduction = currentEntry.introduction,
                        introduction != ReleaseNotes.cleaned(currentEntry.app.subtitle) {
-                        section("简介") {
+                        section(L10n.t("简介", "About")) {
                             Text(introduction)
                                 .font(.body)
                                 .lineSpacing(4)
@@ -45,30 +45,30 @@ struct AppDetailView: View {
                     }
                     if let notes = currentEntry.latestReleaseNotes,
                        let version = currentEntry.latestVersion {
-                        section("发布说明 · v\(version.version)") {
+                        section(L10n.t("发布说明 · v\(version.version)", "What's New · v\(version.version)")) {
                             ReleaseNotesText(text: notes)
                         }
                     }
-                    section("信息") {
+                    section(L10n.t("信息", "Information")) {
                         VStack(spacing: 0) {
-                            infoRow("来源源", currentEntry.sourceName)
+                            infoRow(L10n.t("来源源", "Source"), currentEntry.sourceName)
                             infoRow("Bundle ID", currentEntry.app.bundleIdentifier)
                             if let category = currentEntry.categoryName {
-                                infoRow("分类", category)
+                                infoRow(L10n.t("分类", "Category"), category)
                             }
                             if let version = currentEntry.latestVersion {
-                                infoRow("最新版本", versionText(version))
+                                infoRow(L10n.t("最新版本", "Latest Version"), versionText(version))
                                 if let date = version.date {
-                                    infoRow("发布日期", date.formatted(date: .abbreviated, time: .omitted))
+                                    infoRow(L10n.t("发布日期", "Release Date"), date.formatted(date: .abbreviated, time: .omitted))
                                 }
                                 if let size = currentEntry.formattedSize {
-                                    infoRow("大小", size)
+                                    infoRow(L10n.t("大小", "Size"), size)
                                 }
                                 if let minOS = version.minOSVersion {
-                                    infoRow("最低系统", "iOS \(minOS)")
+                                    infoRow(L10n.t("最低系统", "Requires"), "iOS \(minOS)")
                                 }
                             }
-                            infoRow("已安装", installedText)
+                            infoRow(L10n.t("已安装", "Installed"), installedText)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 4)
@@ -76,7 +76,7 @@ struct AppDetailView: View {
                                     in: RoundedRectangle(cornerRadius: 16))
                     }
                     if currentEntry.versionsDescending.count > 1 {
-                        section("版本历史") {
+                        section(L10n.t("版本历史", "Version History")) {
                             versionHistory
                         }
                     }
@@ -98,7 +98,7 @@ struct AppDetailView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("完成", "Done")) { dismiss() }
                 }
             }
             .fullScreenCover(item: $screenshotSelection) { selection in
@@ -109,24 +109,24 @@ struct AppDetailView: View {
                 ActivityView(activityItems: [item.url])
                     .presentationDetents([.medium, .large])
             }
-            .alert("下载 IPA 失败", isPresented: Binding(
+            .alert(L10n.t("下载 IPA 失败", "IPA Download Failed"), isPresented: Binding(
                 get: { downloadError != nil },
                 set: { if !$0 { downloadError = nil } }
             )) {
-                Button("好", role: .cancel) { downloadError = nil }
+                Button(L10n.t("好", "OK"), role: .cancel) { downloadError = nil }
             } message: {
                 Text(downloadError ?? "")
             }
-            .alert("无法调起安装", isPresented: $showInstallFailure) {
-                Button("复制下载链接") {
+            .alert(L10n.t("无法调起安装", "Couldn't Start Install"), isPresented: $showInstallFailure) {
+                Button(L10n.t("复制下载链接", "Copy Download Link")) {
                     if let downloadURL = currentEntry.downloadURL {
                         UIPasteboard.general.string = downloadURL.absoluteString
                         copied = true
                     }
                 }
-                Button("好", role: .cancel) {}
+                Button(L10n.t("好", "OK"), role: .cancel) {}
             } message: {
-                Text("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。")
+                Text(L10n.t("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。", "Couldn't start installation in the primary LiveContainer.\n\n\(InstallLauncher.guidanceText)\n\nYou can also copy the download link and install manually in the primary LiveContainer."))
             }
         }
     }
@@ -151,7 +151,7 @@ struct AppDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 if let update = currentEntry.updateInfo {
-                    Label("可更新 \(update.installedVersion) → \(update.latestVersion)",
+                    Label(L10n.t("可更新 \(update.installedVersion) → \(update.latestVersion)", "Update \(update.installedVersion) → \(update.latestVersion)"),
                           systemImage: "arrow.up.circle.fill")
                         .font(.caption)
                         .fontWeight(.bold)
@@ -178,7 +178,7 @@ struct AppDetailView: View {
             chips.append((text: size, isAccent: false))
         }
         if let date = currentEntry.formattedDate {
-            chips.append((text: "更新于 \(date)", isAccent: false))
+            chips.append((text: L10n.t("更新于 \(date)", "Updated \(date)"), isAccent: false))
         }
         return chips
     }
@@ -237,7 +237,7 @@ struct AppDetailView: View {
                         copied = true
                     }
                 } label: {
-                    Label(copied ? "已复制" : "复制链接",
+                    Label(copied ? L10n.t("已复制", "Copied") : L10n.t("复制链接", "Copy Link"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.subheadline)
                         .fontWeight(.semibold)
@@ -264,7 +264,7 @@ struct AppDetailView: View {
                     } else {
                         Image(systemName: "square.and.arrow.down")
                     }
-                    Text(isDownloadingIPA ? "正在下载 IPA…" : "下载 IPA 并分享安装")
+                    Text(isDownloadingIPA ? L10n.t("正在下载 IPA…", "Downloading IPA…") : L10n.t("下载 IPA 并分享安装", "Download IPA & Share to Install"))
                 }
                 .font(.subheadline)
                 .fontWeight(.semibold)
@@ -286,7 +286,7 @@ struct AppDetailView: View {
                     }
                 } label: {
                     Label(currentEntry.updateIgnored
-                          ? "已忽略此版本，点此取消忽略" : "忽略此版本",
+                          ? L10n.t("已忽略此版本，点此取消忽略", "Version ignored — tap to unignore") : L10n.t("忽略此版本", "Ignore This Version"),
                           systemImage: currentEntry.updateIgnored
                               ? "bell" : "bell.slash")
                         .font(.subheadline)
@@ -298,16 +298,16 @@ struct AppDetailView: View {
             }
 
             if currentEntry.downloadURL == nil {
-                Text("该源未提供此 App 的下载链接。")
+                Text(L10n.t("该源未提供此 App 的下载链接。", "This source doesn't provide a download link for this app."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private var primaryButtonTitle: String {
-        if currentEntry.updateInfo != nil { return "更新" }
-        if currentEntry.isInstalled { return "重新安装" }
-        return "+ 安装"
+        if currentEntry.updateInfo != nil { return L10n.t("更新", "Update") }
+        if currentEntry.isInstalled { return L10n.t("重新安装", "Reinstall") }
+        return L10n.t("+ 安装", "+ Install")
     }
 
     private func downloadIPA() {
@@ -322,7 +322,7 @@ struct AppDetailView: View {
                     throw NSError(
                         domain: "LCSourcesPlugin.Download", code: http.statusCode,
                         userInfo: [NSLocalizedDescriptionKey:
-                            "服务器返回 HTTP \(http.statusCode)，未能下载 IPA。"])
+                            L10n.t("服务器返回 HTTP \(http.statusCode)，未能下载 IPA。", "Server returned HTTP \(http.statusCode); couldn't download the IPA.")])
                 }
                 let suggested = response.suggestedFilename
                 let fileName = Self.sanitizedIPAFileName(
@@ -393,11 +393,11 @@ struct AppDetailView: View {
     }
 
     private var installedText: String {
-        guard let installed = currentEntry.installed else { return "未安装" }
-        var text = "已安装"
+        guard let installed = currentEntry.installed else { return L10n.t("未安装", "Not Installed") }
+        var text = L10n.t("已安装", "Installed")
         if let version = installed.version { text += " \(version)" }
         if let build = installed.buildVersion { text += " (\(build))" }
-        if currentEntry.updateInfo != nil { text += "，有新版本可用" }
+        if currentEntry.updateInfo != nil { text += L10n.t("，有新版本可用", ", update available") }
         return text
     }
 
@@ -413,14 +413,14 @@ struct AppDetailView: View {
                                 .font(.subheadline)
                                 .fontWeight(.semibold)
                             if index == 0 {
-                                Text("最新")
+                                Text(L10n.t("最新", "Latest"))
                                     .font(.caption2).fontWeight(.bold)
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 6).padding(.vertical, 2)
                                     .background(Color.accentColor, in: Capsule())
                             }
                             if isInstalledVersion(version) {
-                                Text("已安装")
+                                Text(L10n.t("已安装", "Installed"))
                                     .font(.caption2).fontWeight(.bold)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 6).padding(.vertical, 2)
@@ -434,7 +434,7 @@ struct AppDetailView: View {
                     }
                     Spacer()
                     if currentEntry.downloadURL(for: version) != nil {
-                        Button("安装") { install(version) }
+                        Button(L10n.t("安装", "Install")) { install(version) }
                             .font(.subheadline)
                             .fontWeight(.semibold)
                             .buttonStyle(.bordered)
@@ -450,7 +450,7 @@ struct AppDetailView: View {
                             }
                         } label: {
                             Label(expandedVersionNotes.contains(index)
-                                  ? "收起发布说明" : "发布说明",
+                                  ? L10n.t("收起发布说明", "Hide Release Notes") : L10n.t("发布说明", "Release Notes"),
                                   systemImage: expandedVersionNotes.contains(index)
                                       ? "chevron.up" : "chevron.down")
                                 .font(.caption)
@@ -568,7 +568,7 @@ private struct ReleaseNotesText: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
             if isLong {
-                Button(expanded ? "收起" : "展开全部") {
+                Button(expanded ? L10n.t("收起", "Show Less") : L10n.t("展开全部", "Show All")) {
                     expanded.toggle()
                 }
                 .font(.subheadline)

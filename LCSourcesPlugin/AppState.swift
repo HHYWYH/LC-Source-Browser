@@ -535,7 +535,7 @@ final class AppState: ObservableObject {
         } catch {
             if manual {
                 selfUpdateAlert = .failed((error as? LocalizedError)?.errorDescription
-                    ?? "无法获取最新版本信息：\(error.localizedDescription)")
+                    ?? L10n.t("无法获取最新版本信息：\(error.localizedDescription)", "Couldn't get the latest version info: \(error.localizedDescription)"))
             }
         }
         #endif

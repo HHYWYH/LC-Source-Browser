@@ -87,7 +87,7 @@ struct SourceApp: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = Flexible.decodeString(c, .name) ?? "未知 App"
+        name = Flexible.decodeString(c, .name) ?? L10n.t("未知 App", "Unknown App")
         bundleIdentifier = Flexible.decodeString(c, .bundleIdentifier) ?? ""
         developerName = Flexible.decodeString(c, .developerName)
         subtitle = Flexible.decodeString(c, .subtitle)
@@ -447,31 +447,34 @@ struct AppEntry: Identifiable, Sendable, Equatable {
     }
 
     /// Display category: common AltStore category keys localized to
-    /// Chinese, anything else shown as the source provided it.
+    /// the UI language, anything else shown as the source provided it.
     static func localizedCategory(_ rawCategory: String?) -> String? {
         guard let raw = rawCategory?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return nil }
-        return categoryNames[raw.lowercased()] ?? raw
+        if let pair = categoryNames[raw.lowercased()] {
+            return L10n.t(pair.0, pair.1)
+        }
+        return raw
     }
 
-    private static let categoryNames: [String: String] = [
-        "utilities": "工具", "utility": "工具", "tools": "工具",
-        "games": "游戏", "game": "游戏",
-        "entertainment": "娱乐",
-        "social": "社交", "social-networking": "社交",
-        "photo-video": "照片与视频", "photo & video": "照片与视频",
-        "photography": "照片与视频",
-        "productivity": "效率",
-        "developer": "开发者", "developer-tools": "开发者",
-        "lifestyle": "生活", "education": "教育", "finance": "财务",
-        "health-fitness": "健康健美", "health & fitness": "健康健美",
-        "music": "音乐", "news": "新闻", "reference": "参考",
-        "sports": "体育", "travel": "旅游", "weather": "天气",
-        "business": "商务", "graphics-design": "图形与设计",
-        "food-drink": "美食佳饮", "food & drink": "美食佳饮",
-        "kids": "儿童", "shopping": "购物", "stickers": "贴纸",
-        "navigation": "导航", "medical": "医疗", "books": "图书",
+    private static let categoryNames: [String: (String, String)] = [
+        "utilities": ("工具", "Utilities"), "utility": ("工具", "Utilities"), "tools": ("工具", "Utilities"),
+        "games": ("游戏", "Games"), "game": ("游戏", "Games"),
+        "entertainment": ("娱乐", "Entertainment"),
+        "social": ("社交", "Social"), "social-networking": ("社交", "Social"),
+        "photo-video": ("照片与视频", "Photo & Video"), "photo & video": ("照片与视频", "Photo & Video"),
+        "photography": ("照片与视频", "Photo & Video"),
+        "productivity": ("效率", "Productivity"),
+        "developer": ("开发者", "Developer Tools"), "developer-tools": ("开发者", "Developer Tools"),
+        "lifestyle": ("生活", "Lifestyle"), "education": ("教育", "Education"), "finance": ("财务", "Finance"),
+        "health-fitness": ("健康健美", "Health & Fitness"), "health & fitness": ("健康健美", "Health & Fitness"),
+        "music": ("音乐", "Music"), "news": ("新闻", "News"), "reference": ("参考", "Reference"),
+        "sports": ("体育", "Sports"), "travel": ("旅游", "Travel"), "weather": ("天气", "Weather"),
+        "business": ("商务", "Business"), "graphics-design": ("图形与设计", "Graphics & Design"),
+        "food-drink": ("美食佳饮", "Food & Drink"), "food & drink": ("美食佳饮", "Food & Drink"),
+        "kids": ("儿童", "Kids"), "shopping": ("购物", "Shopping"), "stickers": ("贴纸", "Stickers"),
+        "navigation": ("导航", "Navigation"), "medical": ("医疗", "Medical"), "books": ("图书", "Books"),
     ]
 
     /// Cheap byte-count formatting (ByteCountFormatter per entry was
@@ -581,9 +584,9 @@ enum EntrySortOrder: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .recentlyUpdated: return "最近更新"
-        case .name: return "名称"
-        case .size: return "大小"
+        case .recentlyUpdated: return L10n.t("最近更新", "Recently Updated")
+        case .name: return L10n.t("名称", "Name")
+        case .size: return L10n.t("大小", "Size")
         }
     }
 }

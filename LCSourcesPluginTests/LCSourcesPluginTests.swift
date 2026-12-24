@@ -648,7 +648,7 @@ final class PrecomputedEntryTests: XCTestCase {
         let entry = try makeEntry(installedVersion: "1.0")
         XCTAssertEqual(entry.latestVersion?.version, "2.0")
         XCTAssertEqual(entry.versionsDescending.map(\.version), ["2.0", "1.0"])
-        XCTAssertEqual(entry.categoryName, "工具")
+        XCTAssertEqual(entry.categoryName, L10n.t("工具", "Utilities"))
         XCTAssertEqual(entry.downloadURL?.absoluteString,
                        "https://example.com/apps/demo-2.0.ipa")
         XCTAssertEqual(entry.iconURL?.absoluteString,
@@ -690,7 +690,7 @@ final class PrecomputedEntryTests: XCTestCase {
     func testFormatHelpers() {
         XCTAssertEqual(AppEntry.formatSize(512), "512 B")
         XCTAssertTrue(AppEntry.formatSize(2_500_000).hasSuffix("MB"))
-        XCTAssertEqual(AppEntry.localizedCategory("games"), "游戏")
+        XCTAssertEqual(AppEntry.localizedCategory("games"), L10n.t("游戏", "Games"))
         XCTAssertEqual(AppEntry.localizedCategory("Custom"), "Custom")
         XCTAssertNil(AppEntry.localizedCategory("  "))
         XCTAssertNil(AppEntry.localizedCategory(nil))

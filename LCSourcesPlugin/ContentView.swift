@@ -25,7 +25,7 @@ struct ContentView: View {
     private static let navTitle = ""
     private static let titleDisplayMode: NavigationBarItem.TitleDisplayMode = .inline
     #else
-    private static let navTitle = "源浏览器"
+    private static let navTitle = L10n.t("源浏览器", "Source Browser")
     private static let titleDisplayMode: NavigationBarItem.TitleDisplayMode = .large
     #endif
 
@@ -98,8 +98,8 @@ struct ContentView: View {
                     .toolbar(.hidden, for: .navigationBar)
                 #else
                 mainStack(derived)
-                    .navigationTitle("源浏览器")
-                    .searchable(text: $searchText, prompt: "搜索 App、开发者或 Bundle ID")
+                    .navigationTitle(L10n.t("源浏览器", "Source Browser"))
+                    .searchable(text: $searchText, prompt: Text(L10n.t("搜索 App、开发者或 Bundle ID", "Search apps, developers, or Bundle ID")))
                     .toolbar {
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             headerActions
@@ -130,16 +130,16 @@ struct ContentView: View {
                     folderError = error.localizedDescription
                 }
             }
-            .alert("选择文件夹失败", isPresented: Binding(
+            .alert(L10n.t("选择文件夹失败", "Couldn't Select Folder"), isPresented: Binding(
                 get: { folderError != nil },
                 set: { if !$0 { folderError = nil } }
             )) {
-                Button("好", role: .cancel) { folderError = nil }
+                Button(L10n.t("好", "OK"), role: .cancel) { folderError = nil }
             } message: {
                 Text(folderError ?? "")
             }
-            .alert("安装使用说明", isPresented: $showingInstallGuide) {
-                Button("好", role: .cancel) {}
+            .alert(L10n.t("安装使用说明", "How to Install"), isPresented: $showingInstallGuide) {
+                Button(L10n.t("好", "OK"), role: .cancel) {}
             } message: {
                 Text(InstallLauncher.guidanceText)
             }
@@ -148,33 +148,33 @@ struct ContentView: View {
                 set: { if !$0 { state.selfUpdateAlert = nil } }
             )) {
                 if case .updateAvailable(let info) = state.selfUpdateAlert {
-                    Button("前往下载") {
+                    Button(L10n.t("前往下载", "Download")) {
                         openURL(info.preferredDownloadURL)
                         state.selfUpdateAlert = nil
                     }
-                    Button("忽略此版本") {
+                    Button(L10n.t("忽略此版本", "Ignore This Version")) {
                         state.ignoreSelfUpdate(version: info.version)
                     }
-                    Button("稍后", role: .cancel) { state.selfUpdateAlert = nil }
+                    Button(L10n.t("稍后", "Later"), role: .cancel) { state.selfUpdateAlert = nil }
                 } else {
-                    Button("好", role: .cancel) { state.selfUpdateAlert = nil }
+                    Button(L10n.t("好", "OK"), role: .cancel) { state.selfUpdateAlert = nil }
                 }
             } message: {
                 Text(selfUpdateAlertMessage)
             }
-            .alert("无法调起安装", isPresented: Binding(
+            .alert(L10n.t("无法调起安装", "Couldn't Start Install"), isPresented: Binding(
                 get: { installFailureEntry != nil },
                 set: { if !$0 { installFailureEntry = nil } }
             )) {
-                Button("复制下载链接") {
+                Button(L10n.t("复制下载链接", "Copy Download Link")) {
                     if let url = installFailureEntry?.downloadURL {
                         UIPasteboard.general.string = url.absoluteString
                     }
                     installFailureEntry = nil
                 }
-                Button("好", role: .cancel) { installFailureEntry = nil }
+                Button(L10n.t("好", "OK"), role: .cancel) { installFailureEntry = nil }
             } message: {
-                Text("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。")
+                Text(L10n.t("未能调起主 LiveContainer 安装。\n\n\(InstallLauncher.guidanceText)\n\n也可以复制下载链接后手动在主 LiveContainer 中安装。", "Couldn't start installation in the primary LiveContainer.\n\n\(InstallLauncher.guidanceText)\n\nYou can also copy the download link and install manually in the primary LiveContainer."))
             }
         }
     }
@@ -202,7 +202,7 @@ struct ContentView: View {
             if state.isRefreshing && !state.entries.isEmpty {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("正在更新源…")
+                    Text(L10n.t("正在更新源…", "Updating sources…"))
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -211,7 +211,7 @@ struct ContentView: View {
                 .padding(.bottom, 4)
             }
             if state.installedAppsFromCache {
-                Text("已安装列表包含上次在主 LiveContainer 同步的缓存，在主 LiveContainer 打开一次可刷新")
+                Text(L10n.t("已安装列表包含上次在主 LiveContainer 同步的缓存，在主 LiveContainer 打开一次可刷新", "Installed list includes cache from the last sync in the primary LiveContainer; open there once to refresh"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -219,7 +219,7 @@ struct ContentView: View {
                     .padding(.bottom, 4)
             }
             if state.sourceURLsFromCache {
-                Text("源列表来自上次同步（副实例无法直接读取主 LC 源）")
+                Text(L10n.t("源列表来自上次同步（副实例无法直接读取主 LC 源）", "Source list from last sync (secondary instances can't read the primary LC sources directly)"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -246,18 +246,18 @@ struct ContentView: View {
             Button {
                 showingAddSource = true
             } label: {
-                Label("手动添加源 URL", systemImage: "link.badge.plus")
+                Label(L10n.t("手动添加源 URL", "Add Source URL Manually"), systemImage: "link.badge.plus")
             }
             Button {
                 showingFolderImporter = true
             } label: {
-                Label("选择 LiveContainer 文件夹", systemImage: "folder")
+                Label(L10n.t("选择 LiveContainer 文件夹", "Choose LiveContainer Folder"), systemImage: "folder")
             }
             if state.hasManualFolder {
                 Button(role: .destructive) {
                     Task { await state.clearManualFolder() }
                 } label: {
-                    Label("清除已选文件夹", systemImage: "folder.badge.minus")
+                    Label(L10n.t("清除已选文件夹", "Clear Selected Folder"), systemImage: "folder.badge.minus")
                 }
             }
             if !state.manualSourceURLs.isEmpty {
@@ -266,7 +266,7 @@ struct ContentView: View {
                     Button(role: .destructive) {
                         Task { await state.removeManualSource(url) }
                     } label: {
-                        Label("移除手动源 \(url.host ?? url.absoluteString)",
+                        Label(L10n.t("移除手动源 \(url.host ?? url.absoluteString)", "Remove Source \(url.host ?? url.absoluteString)"),
                               systemImage: "trash")
                     }
                 }
@@ -275,18 +275,18 @@ struct ContentView: View {
             Button {
                 showingInstalledDiagnostics = true
             } label: {
-                Label("已安装识别诊断", systemImage: "stethoscope")
+                Label(L10n.t("已安装识别诊断", "Installed Detection Diagnostics"), systemImage: "stethoscope")
             }
             Button {
                 showingInstallGuide = true
             } label: {
-                Label("安装使用说明", systemImage: "arrow.up.forward.app")
+                Label(L10n.t("安装使用说明", "How to Install"), systemImage: "arrow.up.forward.app")
             }
             #if !LCS_DYLIB
             Button {
                 Task { await state.checkSelfUpdate(manual: true) }
             } label: {
-                Label(state.isCheckingSelfUpdate ? "正在检查更新…" : "检查更新",
+                Label(state.isCheckingSelfUpdate ? L10n.t("正在检查更新…", "Checking for Updates…") : L10n.t("检查更新", "Check for Updates"),
                       systemImage: "arrow.down.circle")
             }
             .disabled(state.isCheckingSelfUpdate)
@@ -297,7 +297,7 @@ struct ContentView: View {
                     openURL(url)
                 }
             } label: {
-                Label("支持作者 · GitHub 点 Star", systemImage: "star.fill")
+                Label(L10n.t("支持作者 · GitHub 点 Star", "Support the Author · Star on GitHub"), systemImage: "star.fill")
             }
         } label: {
             Image(systemName: "plus.circle")
@@ -313,7 +313,7 @@ struct ContentView: View {
     #if LCS_DYLIB
     private var dylibHeader: some View {
         HStack(alignment: .center) {
-            Text("源浏览器")
+            Text(L10n.t("源浏览器", "Source Browser"))
                 .font(.largeTitle.weight(.bold))
             Spacer()
             HStack(spacing: 20) {
@@ -330,7 +330,7 @@ struct ContentView: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("搜索 App、开发者或 Bundle ID", text: $searchText)
+            TextField(text: $searchText, prompt: Text(L10n.t("搜索 App、开发者或 Bundle ID", "Search apps, developers, or Bundle ID"))) { EmptyView() }
                 .autocorrectionDisabled()
                 .focused($searchFocused)
             if !searchText.isEmpty {
@@ -352,9 +352,9 @@ struct ContentView: View {
 
     private var selfUpdateAlertTitle: String {
         switch state.selfUpdateAlert {
-        case .updateAvailable(let info): return "发现新版本 v\(info.version)"
-        case .upToDate: return "已是最新版本"
-        case .failed: return "检查更新失败"
+        case .updateAvailable(let info): return L10n.t("发现新版本 v\(info.version)", "Version v\(info.version) Available")
+        case .upToDate: return L10n.t("已是最新版本", "You're Up to Date")
+        case .failed: return L10n.t("检查更新失败", "Update Check Failed")
         case nil: return ""
         }
     }
@@ -362,16 +362,16 @@ struct ContentView: View {
     private var selfUpdateAlertMessage: String {
         switch state.selfUpdateAlert {
         case .updateAvailable(let info):
-            var text = "源浏览器有新版本 v\(info.version) 可用。"
+            var text = L10n.t("源浏览器有新版本 v\(info.version) 可用。", "A new version of Source Browser, v\(info.version), is available.")
             if let notes = info.notesExcerpt, !notes.isEmpty {
                 text += "\n\n" + notes
             }
             if !text.contains("dylib") {
-                text += "\n\n另有 dylib 版可用：覆盖 LiveContainer「源」页面浏览与检测更新，带可更新数量角标，详见 Release 说明。"
+                text += L10n.t("\n\n另有 dylib 版可用：覆盖 LiveContainer「源」页面浏览与检测更新，带可更新数量角标，详见 Release 说明。", "\n\nA dylib edition is also available: it overlays LiveContainer's Sources tab for browsing and update checks, with an update-count badge. See the release notes.")
             }
             return text
         case .upToDate(let current, _):
-            return "当前版本 v\(current) 已是最新版本。"
+            return L10n.t("当前版本 v\(current) 已是最新版本。", "Version v\(current) is the latest version.")
         case .failed(let message):
             return message
         case nil:
@@ -382,12 +382,12 @@ struct ContentView: View {
     private var filterBar: some View {
         HStack(spacing: 12) {
             Menu {
-                Button("全部源") { selectedSource = nil }
+                Button(L10n.t("全部源", "All Sources")) { selectedSource = nil }
                 ForEach(state.sourceNames, id: \.self) { name in
                     Button(name) { selectedSource = name }
                 }
             } label: {
-                Label(selectedSource ?? "全部源", systemImage: "line.3.horizontal.decrease.circle")
+                Label(selectedSource ?? L10n.t("全部源", "All Sources"), systemImage: "line.3.horizontal.decrease.circle")
                     .lineLimit(1)
             }
             Menu {
@@ -408,10 +408,10 @@ struct ContentView: View {
             }
             Spacer()
             if state.updateCount > 0 {
-                Text("\(state.updateCount) 个可更新")
+                Text(L10n.t("\(state.updateCount) 个可更新", "\(state.updateCount) updates"))
                     .font(.caption).foregroundStyle(.orange)
             }
-            Toggle("仅看可更新", isOn: $onlyUpdates)
+            Toggle(isOn: $onlyUpdates) { Text(L10n.t("仅看可更新", "Updates Only")) }
                 .toggleStyle(.switch)
                 .fixedSize()
         }
@@ -423,15 +423,15 @@ struct ContentView: View {
     private func categoryChips(_ derived: Derived) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                categoryChip(title: "已安装", count: derived.installedCount,
+                categoryChip(title: L10n.t("已安装", "Installed"), count: derived.installedCount,
                              isSelected: selectedCategory == Self.installedCategory) {
                     selectedCategory = Self.installedCategory
                 }
-                categoryChip(title: "收藏", count: derived.favoritesCount,
+                categoryChip(title: L10n.t("收藏", "Favorites"), count: derived.favoritesCount,
                              isSelected: selectedCategory == Self.favoritesCategory) {
                     selectedCategory = Self.favoritesCategory
                 }
-                categoryChip(title: "全部", count: derived.baseCount,
+                categoryChip(title: L10n.t("全部", "All"), count: derived.baseCount,
                              isSelected: selectedCategory == nil) {
                     selectedCategory = nil
                 }
@@ -468,23 +468,23 @@ struct ContentView: View {
         if state.isLoading && state.entries.isEmpty {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("正在读取源…").foregroundStyle(.secondary)
+                Text(L10n.t("正在读取源…", "Loading sources…")).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if state.sourceURLs.isEmpty {
             emptyState(
                 icon: "tray",
-                title: "没有找到源",
+                title: L10n.t("没有找到源", "No Sources Found"),
                 message: state.homePath == nil
-                    ? "未检测到 LiveContainer 环境（LC_HOME_PATH）。请在 LiveContainer 里运行本 App，或手动选择 LiveContainer 的 Documents 文件夹 / 添加源 URL。"
-                    : "LiveContainer 里还没有添加源，或未能读取到源列表。若在副 LiveContainer（灰色图标）中打开，副实例无法直接读取主 LiveContainer 的源列表：请先在主 LiveContainer 中打开一次本 App 同步源列表，之后副实例即可显示；或手动选择文件夹 / 添加源 URL。")
+                    ? L10n.t("未检测到 LiveContainer 环境（LC_HOME_PATH）。请在 LiveContainer 里运行本 App，或手动选择 LiveContainer 的 Documents 文件夹 / 添加源 URL。", "No LiveContainer environment detected (LC_HOME_PATH). Run this app inside LiveContainer, or manually choose LiveContainer's Documents folder / add a source URL.")
+                    : L10n.t("LiveContainer 里还没有添加源，或未能读取到源列表。若在副 LiveContainer（灰色图标）中打开，副实例无法直接读取主 LiveContainer 的源列表：请先在主 LiveContainer 中打开一次本 App 同步源列表，之后副实例即可显示；或手动选择文件夹 / 添加源 URL。", "No sources have been added in LiveContainer, or the source list couldn't be read. In a secondary LiveContainer (gray icon), the primary instance's sources can't be read directly: open this app once in the primary LiveContainer to sync the source list, then it will show here; or manually choose a folder / add a source URL."))
         } else if derived.filtered.isEmpty {
             emptyState(
                 icon: "magnifyingglass",
-                title: onlyUpdates ? "没有可更新的 App" : "没有符合条件的 App",
+                title: onlyUpdates ? L10n.t("没有可更新的 App", "No Updates Available") : L10n.t("没有符合条件的 App", "No Matching Apps"),
                 message: state.errors.isEmpty
-                    ? "试试调整搜索或筛选条件。"
-                    : "部分源读取失败：\n" + state.errors.joined(separator: "\n"))
+                    ? L10n.t("试试调整搜索或筛选条件。", "Try adjusting your search or filters.")
+                    : L10n.t("部分源读取失败：\n", "Some sources failed to load:\n") + state.errors.joined(separator: "\n"))
         } else {
             ScrollView {
                 LazyVStack(spacing: 12) {
@@ -497,7 +497,7 @@ struct ContentView: View {
                                 Button {
                                     state.toggleFavorite(entry)
                                 } label: {
-                                    Label(entry.isFavorite ? "取消收藏" : "收藏",
+                                    Label(entry.isFavorite ? L10n.t("取消收藏", "Unfavorite") : L10n.t("收藏", "Favorites"),
                                           systemImage: entry.isFavorite
                                               ? "star.slash" : "star")
                                 }
@@ -506,14 +506,14 @@ struct ContentView: View {
                                         Button {
                                             state.unignoreUpdate(entry)
                                         } label: {
-                                            Label("取消忽略此版本",
+                                            Label(L10n.t("取消忽略此版本", "Unignore This Version"),
                                                   systemImage: "bell")
                                         }
                                     } else {
                                         Button {
                                             state.ignoreUpdate(entry)
                                         } label: {
-                                            Label("忽略此版本",
+                                            Label(L10n.t("忽略此版本", "Ignore This Version"),
                                                   systemImage: "bell.slash")
                                         }
                                     }
@@ -531,7 +531,7 @@ struct ContentView: View {
             )
             .overlay(alignment: .bottom) {
                 if !state.errors.isEmpty {
-                    Text("\(state.errors.count) 个源读取失败，下拉可重试")
+                    Text(L10n.t("\(state.errors.count) 个源读取失败，下拉可重试", "\(state.errors.count) source(s) failed to load — pull to retry"))
                         .font(.caption)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.thinMaterial, in: Capsule())
@@ -568,9 +568,9 @@ struct ContentView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             HStack {
-                Button("选择文件夹") { showingFolderImporter = true }
-                Button("添加源 URL") { showingAddSource = true }
-                Button("重试") { Task { await state.load(forceNetwork: true) } }
+                Button(L10n.t("选择文件夹", "Choose Folder")) { showingFolderImporter = true }
+                Button(L10n.t("添加源 URL", "Add Source URL")) { showingAddSource = true }
+                Button(L10n.t("重试", "Retry")) { Task { await state.load(forceNetwork: true) } }
             }
             .buttonStyle(.bordered)
         }
@@ -605,7 +605,7 @@ struct AppCard: View, Equatable {
                                 .foregroundStyle(.yellow)
                         }
                         if entry.showsNewBadge {
-                            Text("新")
+                            Text(L10n.t("新", "New"))
                                 .font(.caption2)
                                 .fontWeight(.bold)
                                 .foregroundStyle(.white)
@@ -642,7 +642,7 @@ struct AppCard: View, Equatable {
             }
 
             if entry.updateIgnored, let update = entry.rawUpdateInfo {
-                Label("已忽略 \(update.latestVersion) 更新",
+                Label(L10n.t("已忽略 \(update.latestVersion) 更新", "Ignored \(update.latestVersion)"),
                       systemImage: "bell.slash")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -650,7 +650,7 @@ struct AppCard: View, Equatable {
                     .padding(.vertical, 4)
                     .background(Color.secondary.opacity(0.12), in: Capsule())
             } else if let update = entry.updateInfo {
-                Label("可更新 \(update.installedVersion) → \(update.latestVersion)",
+                Label(L10n.t("可更新 \(update.installedVersion) → \(update.latestVersion)", "Update \(update.installedVersion) → \(update.latestVersion)"),
                       systemImage: "arrow.up.circle.fill")
                     .font(.caption)
                     .fontWeight(.bold)
@@ -724,9 +724,9 @@ struct AppCard: View, Equatable {
     }
 
     private var installButtonTitle: String {
-        if entry.updateInfo != nil { return "更新" }
-        if entry.isInstalled { return "已安装" }
-        return entry.downloadURL == nil ? "详情" : "+ 安装"
+        if entry.updateInfo != nil { return L10n.t("更新", "Update") }
+        if entry.isInstalled { return L10n.t("已安装", "Installed") }
+        return entry.downloadURL == nil ? L10n.t("详情", "Details") : L10n.t("+ 安装", "+ Install")
     }
 
     private var installButtonBackground: Color {
@@ -784,25 +784,25 @@ struct AddSourceView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("源 URL") {
+                Section(header: Text(L10n.t("源 URL", "Source URL"))) {
                     TextField("https://example.com/source.json", text: $text)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
                 Section {
-                    Text("手动添加的源会与 LiveContainer 中已添加的源合并显示。")
+                    Text(L10n.t("手动添加的源会与 LiveContainer 中已添加的源合并显示。", "Manually added sources are merged with the sources added in LiveContainer."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("添加源")
+            .navigationTitle(L10n.t("添加源", "Add Source"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("取消", "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
+                    Button(L10n.t("添加", "Add")) {
                         if let parsedURL { onAdd(parsedURL) }
                         dismiss()
                     }
@@ -821,18 +821,18 @@ struct InstalledDiagnosticsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("识别概况") {
-                    LabeledContent("本次扫描识别", value: "\(state.scannedInstalledCount) 个")
-                    LabeledContent("缓存补充", value: "\(state.cachedInstalledCount) 个")
-                    LabeledContent("已安装合计", value: "\(state.installedApps.count) 个")
-                    Text("若有 App 未被识别为已安装，请把下方列表与缺失的 App 名称反馈给作者。若在副 LiveContainer 中打开，请先在主 LiveContainer 打开一次本 App 同步已安装缓存。")
+                Section(header: Text(L10n.t("识别概况", "Detection Summary"))) {
+                    LabeledContent { Text(L10n.t("\(state.scannedInstalledCount) 个", "\(state.scannedInstalledCount)")) } label: { Text(L10n.t("本次扫描识别", "Found in This Scan")) }
+                    LabeledContent { Text(L10n.t("\(state.cachedInstalledCount) 个", "\(state.cachedInstalledCount)")) } label: { Text(L10n.t("缓存补充", "From Cache")) }
+                    LabeledContent { Text(L10n.t("\(state.installedApps.count) 个", "\(state.installedApps.count)")) } label: { Text(L10n.t("已安装合计", "Total Installed")) }
+                    Text(L10n.t("若有 App 未被识别为已安装，请把下方列表与缺失的 App 名称反馈给作者。若在副 LiveContainer 中打开，请先在主 LiveContainer 打开一次本 App 同步已安装缓存。", "If an app isn't detected as installed, please report the list below and the missing app's name to the author. In a secondary LiveContainer, open this app once in the primary LiveContainer first to sync the installed-apps cache."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section("路径诊断") {
+                Section(header: Text(L10n.t("路径诊断", "Path Diagnostics"))) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("App Group 路径").font(.headline)
-                        Text(state.appGroupPath ?? "未解析到（LCSharedUtils 不可用）")
+                        Text(L10n.t("App Group 路径", "App Group Path")).font(.headline)
+                        Text(state.appGroupPath ?? L10n.t("未解析到（LCSharedUtils 不可用）", "Not resolved (LCSharedUtils unavailable)"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -840,8 +840,8 @@ struct InstalledDiagnosticsView: View {
                     ForEach(state.scanLocations, id: \.path) { location in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(location.exists
-                                 ? "扫描到 \(location.count) 个"
-                                 : "目录不存在")
+                                 ? L10n.t("扫描到 \(location.count) 个", "Found \(location.count)")
+                                 : L10n.t("目录不存在", "Folder doesn't exist"))
                                 .font(.subheadline)
                                 .fontWeight(.semibold)
                             Text(location.path)
@@ -851,9 +851,9 @@ struct InstalledDiagnosticsView: View {
                         }
                     }
                 }
-                Section("已识别的已安装 App") {
+                Section(header: Text(L10n.t("已识别的已安装 App", "Detected Installed Apps"))) {
                     if state.installedApps.isEmpty {
-                        Text("未识别到任何已安装 App")
+                        Text(L10n.t("未识别到任何已安装 App", "No installed apps detected"))
                             .foregroundStyle(.secondary)
                     }
                     ForEach(state.installedApps, id: \.bundlePath) { app in
@@ -869,7 +869,7 @@ struct InstalledDiagnosticsView: View {
                                 .filter { BundleID.normalized($0)
                                     != BundleID.normalized(app.bundleIdentifier) }
                             if !aliases.isEmpty {
-                                Text("别名：\(aliases.joined(separator: ", "))")
+                                Text(L10n.t("别名：\(aliases.joined(separator: ", "))", "Aliases: \(aliases.joined(separator: ", "))"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
@@ -883,11 +883,11 @@ struct InstalledDiagnosticsView: View {
                     }
                 }
             }
-            .navigationTitle("已安装识别诊断")
+            .navigationTitle(L10n.t("已安装识别诊断", "Installed Detection Diagnostics"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("完成", "Done")) { dismiss() }
                 }
             }
         }
@@ -895,8 +895,8 @@ struct InstalledDiagnosticsView: View {
 
     private func versionLine(_ app: InstalledApp) -> String {
         var parts: [String] = []
-        if let version = app.version { parts.append("版本 \(version)") }
-        if let build = app.buildVersion { parts.append("构建 \(build)") }
-        return parts.isEmpty ? "版本未知" : parts.joined(separator: " · ")
+        if let version = app.version { parts.append(L10n.t("版本 \(version)", "Version \(version)")) }
+        if let build = app.buildVersion { parts.append(L10n.t("构建 \(build)", "Build \(build)")) }
+        return parts.isEmpty ? L10n.t("版本未知", "Unknown version") : parts.joined(separator: " · ")
     }
 }
