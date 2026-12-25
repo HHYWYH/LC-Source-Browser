@@ -276,7 +276,7 @@ final class DylibCoordinator {
         let background = UIView()
         background.backgroundColor = .systemGroupedBackground
         overlayBackgroundView = background
-        let rootView = DylibRootView(state: AppState.shared) { [weak self] in
+        let rootView = DylibRootView(state: AppState.shared, metrics: metrics) { [weak self] in
             self?.hiddenForThisVisit = true
             self?.setOverlayHidden(true)
         }
@@ -332,11 +332,18 @@ final class DylibCoordinator {
 
     /// Reserve the tab bar's height as safe area so the last card can
     /// scroll clear of it.
+    private let metrics = OverlayMetrics()
+
     private func updateBottomInset() {
         guard let tabBarController, let hosting = hostingController else { return }
         let root: UIView = tabBarController.view
         let tabBar = tabBarController.tabBar
         let barTop = tabBar.convert(tabBar.bounds, to: root).minY
+        // Window coordinates, matching SwiftUI's .global space.
+        let barTopInWindow = tabBar.convert(tabBar.bounds, to: nil).minY
+        if metrics.tabBarTop != barTopInWindow {
+            metrics.tabBarTop = barTopInWindow
+        }
         let inset = max(0, root.bounds.maxY - barTop - root.safeAreaInsets.bottom) + 8
         if abs(hosting.additionalSafeAreaInsets.bottom - inset) > 0.5 {
             hosting.additionalSafeAreaInsets.bottom = inset
@@ -369,8 +376,15 @@ final class OverlayHostingController: UIHostingController<DylibRootView> {
 
 /// Overlay root: the same ContentView as the IPA edition, plus a
 /// draggable button back to LiveContainer's native source page.
+@MainActor
+final class OverlayMetrics: ObservableObject {
+    /// Top edge of the tab bar in window coordinates.
+    @Published var tabBarTop = CGFloat.greatestFiniteMagnitude
+}
+
 struct DylibRootView: View {
     @ObservedObject var state: AppState
+    @ObservedObject var metrics: OverlayMetrics
     let onShowNativeSources: () -> Void
 
     // Position as a 0...1 fraction of the movable area, so it survives
@@ -385,7 +399,13 @@ struct DylibRootView: View {
             .environmentObject(state)
             .overlay {
                 GeometryReader { geo in
-                    nativeButton(in: geo.size)
+                    // The overlay may extend behind the tab bar, so cut
+                    // the movable area off above the bar. min() avoids
+                    // subtracting twice if geo already excludes it.
+                    let frame = geo.frame(in: .global)
+                    let visible = min(frame.height,
+                                      max(0, metrics.tabBarTop - 16 - frame.minY))
+                    nativeButton(in: CGSize(width: geo.size.width, height: visible))
                 }
             }
     }
@@ -393,7 +413,7 @@ struct DylibRootView: View {
     private func nativeButton(in area: CGSize) -> some View {
         let margin: CGFloat = 12
         let width = max(1, area.width - buttonSize.width - margin * 2)
-        let height = max(1, area.height - buttonSize.height - margin * 2)
+        let height = max(1, area.height - buttonSize.height - margin)
         func clamp(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { min(max(v, 0), limit) }
         let left = clamp(x * width + drag.width, width)
         let top = clamp(y * height + drag.height, height)
