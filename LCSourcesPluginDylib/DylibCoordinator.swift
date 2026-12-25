@@ -252,6 +252,8 @@ final class DylibCoordinator {
                 setOverlayHidden(false)
                 if let overlayView = hostingController?.view {
                     tabBarController.view.bringSubviewToFront(overlayView)
+                    tabBarController.view.bringSubviewToFront(
+                        tabBarController.tabBar)
                 }
                 refreshOnEnter()
             }
@@ -288,8 +290,11 @@ final class DylibCoordinator {
                 equalTo: tabBarController.view.leadingAnchor),
             background.trailingAnchor.constraint(
                 equalTo: tabBarController.view.trailingAnchor),
+            // Extend behind the floating tab bar too: stopping at
+            // tabBar.topAnchor left LC's white native page showing
+            // around the liquid-glass pill on iOS 27.3.1.
             background.bottomAnchor.constraint(
-                equalTo: tabBarController.tabBar.topAnchor),
+                equalTo: tabBarController.view.bottomAnchor),
         ])
         overlayBackgroundView = background
         let rootView = DylibRootView(state: AppState.shared) { [weak self] in
@@ -313,9 +318,14 @@ final class DylibCoordinator {
             hosting.view.trailingAnchor.constraint(
                 equalTo: tabBarController.view.trailingAnchor),
             // Stop above the tab bar so tab switching stays reachable.
+            // The floating liquid-glass pill visually extends above
+            // tabBar's frame top, so leave clearance or it clips the
+            // overlay's bottom row (LC Sources button).
             hosting.view.bottomAnchor.constraint(
-                equalTo: tabBarController.tabBar.topAnchor),
+                equalTo: tabBarController.tabBar.topAnchor, constant: -28),
         ])
+        // Keep the tab bar above the full-height background layer.
+        tabBarController.view.bringSubviewToFront(tabBarController.tabBar)
         hosting.didMove(toParent: tabBarController)
         hostingController = hosting
     }
