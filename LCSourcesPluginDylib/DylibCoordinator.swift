@@ -387,13 +387,6 @@ struct DylibRootView: View {
     @ObservedObject var metrics: OverlayMetrics
     let onShowNativeSources: () -> Void
 
-    // Position as a 0...1 fraction of the movable area, so it survives
-    // rotation and relaunch. Default: bottom trailing.
-    @AppStorage("NativeButtonX", store: AppDefaults.store) private var x = 1.0
-    @AppStorage("NativeButtonY", store: AppDefaults.store) private var y = 1.0
-    @GestureState private var drag = CGSize.zero
-    @State private var buttonSize = CGSize.zero
-
     var body: some View {
         ContentView()
             .environmentObject(state)
@@ -405,34 +398,53 @@ struct DylibRootView: View {
                     let frame = geo.frame(in: .global)
                     let visible = min(frame.height,
                                       max(0, metrics.tabBarTop - 16 - frame.minY))
-                    nativeButton(in: CGSize(width: geo.size.width, height: visible))
+                    NativeSourcesButton(
+                        area: CGSize(width: geo.size.width, height: visible),
+                        action: onShowNativeSources)
                 }
             }
     }
+}
 
-    private func nativeButton(in area: CGSize) -> some View {
+/// Owns all drag state, so a drag only re-evaluates this view.
+private struct NativeSourcesButton: View {
+    let area: CGSize
+    let action: () -> Void
+
+    // Position as a 0...1 fraction of the movable area, so it survives
+    // rotation and relaunch. Default: bottom trailing.
+    @AppStorage("NativeButtonX", store: AppDefaults.store) private var x = 1.0
+    @AppStorage("NativeButtonY", store: AppDefaults.store) private var y = 1.0
+    @GestureState private var drag: CGSize?
+    @State private var buttonSize = CGSize.zero
+
+    var body: some View {
         let margin: CGFloat = 12
         let width = max(1, area.width - buttonSize.width - margin * 2)
         let height = max(1, area.height - buttonSize.height - margin)
         func clamp(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { min(max(v, 0), limit) }
-        let left = clamp(x * width + drag.width, width)
-        let top = clamp(y * height + drag.height, height)
+        let left = clamp(x * width + (drag?.width ?? 0), width)
+        let top = clamp(y * height + (drag?.height ?? 0), height)
 
         return Label(L10n.t("LC 原生源页", "LC Sources"), systemImage: "eye.slash")
             .font(.footnote)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
+            // No live blur while moving.
+            .background(drag == nil
+                ? AnyShapeStyle(.ultraThinMaterial)
+                : AnyShapeStyle(Color(.secondarySystemBackground).opacity(0.92)),
+                in: Capsule())
             .background(GeometryReader { proxy in
                 Color.clear
                     .onAppear { buttonSize = proxy.size }
                     .onChange(of: proxy.size) { buttonSize = $0 }
             })
             .contentShape(Capsule())
-            .onTapGesture { onShowNativeSources() }
+            .onTapGesture { action() }
             .gesture(
                 // Global space: the button moves under the finger.
-                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                DragGesture(minimumDistance: 3, coordinateSpace: .global)
                     .updating($drag) { value, state, _ in state = value.translation }
                     .onEnded { value in
                         x = clamp(x * width + value.translation.width, width) / width
