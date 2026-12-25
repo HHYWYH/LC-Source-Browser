@@ -56,7 +56,7 @@ final class DylibCoordinator {
     private weak var tabBarController: UITabBarController?
     private var selectedIndexObservation: NSKeyValueObservation?
     private var selectedControllerObservation: NSKeyValueObservation?
-    private var hostingController: UIHostingController<DylibRootView>?
+    private var hostingController: OverlayHostingController?
     /// Full-frame background behind the overlay, covering the strip
     /// above the safe area that the hosting view no longer occupies.
     private var overlayBackgroundView: UIView?
@@ -250,11 +250,7 @@ final class DylibCoordinator {
             if !hiddenForThisVisit {
                 mountOverlayIfNeeded(in: tabBarController)
                 setOverlayHidden(false)
-                if let overlayView = hostingController?.view {
-                    tabBarController.view.bringSubviewToFront(overlayView)
-                    tabBarController.view.bringSubviewToFront(
-                        tabBarController.tabBar)
-                }
+                placeOverlay(in: tabBarController)
                 refreshOnEnter()
             }
         } else {
@@ -277,57 +273,74 @@ final class DylibCoordinator {
 
     private func mountOverlayIfNeeded(in tabBarController: UITabBarController) {
         guard hostingController == nil else { return }
-        // Cover the full frame (including under the status bar) so
-        // LC's native page never peeks out above the overlay.
         let background = UIView()
         background.backgroundColor = .systemGroupedBackground
-        background.translatesAutoresizingMaskIntoConstraints = false
-        tabBarController.view.addSubview(background)
-        NSLayoutConstraint.activate([
-            background.topAnchor.constraint(
-                equalTo: tabBarController.view.topAnchor),
-            background.leadingAnchor.constraint(
-                equalTo: tabBarController.view.leadingAnchor),
-            background.trailingAnchor.constraint(
-                equalTo: tabBarController.view.trailingAnchor),
-            // Extend behind the floating tab bar too: stopping at
-            // tabBar.topAnchor left LC's white native page showing
-            // around the liquid-glass pill on iOS 27.3.1.
-            background.bottomAnchor.constraint(
-                equalTo: tabBarController.view.bottomAnchor),
-        ])
         overlayBackgroundView = background
         let rootView = DylibRootView(state: AppState.shared) { [weak self] in
             self?.hiddenForThisVisit = true
             self?.setOverlayHidden(true)
         }
-        let hosting = UIHostingController(rootView: rootView)
+        let hosting = OverlayHostingController(rootView: rootView)
         hosting.view.backgroundColor = .systemGroupedBackground
-        tabBarController.addChild(hosting)
-        tabBarController.view.addSubview(hosting.view)
-        hosting.view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            // Pin to the safe area, not the physical top: pinned to
-            // the top, the hosting view reports a zero top inset and
-            // SwiftUI puts the toolbar buttons up in the status bar,
-            // overlapping the Dynamic Island and untappable.
-            hosting.view.topAnchor.constraint(
-                equalTo: tabBarController.view.safeAreaLayoutGuide.topAnchor),
-            hosting.view.leadingAnchor.constraint(
-                equalTo: tabBarController.view.leadingAnchor),
-            hosting.view.trailingAnchor.constraint(
-                equalTo: tabBarController.view.trailingAnchor),
-            // Stop above the tab bar so tab switching stays reachable.
-            // The floating liquid-glass pill visually extends above
-            // tabBar's frame top, so leave clearance or it clips the
-            // overlay's bottom row (LC Sources button).
-            hosting.view.bottomAnchor.constraint(
-                equalTo: tabBarController.tabBar.topAnchor, constant: -28),
-        ])
-        // Keep the tab bar above the full-height background layer.
-        tabBarController.view.bringSubviewToFront(tabBarController.tabBar)
-        hosting.didMove(toParent: tabBarController)
+        hosting.onLayout = { [weak self] in self?.updateBottomInset() }
         hostingController = hosting
+        tabBarController.addChild(hosting)
+        placeOverlay(in: tabBarController)
+        hosting.didMove(toParent: tabBarController)
+    }
+
+    /// Puts the full-screen overlay above LC's page and below the tab bar.
+    /// The floating tab bar may be nested inside a container view, so
+    /// insert below whichever sibling actually contains it.
+    private func placeOverlay(in tabBarController: UITabBarController) {
+        guard let background = overlayBackgroundView,
+              let overlay = hostingController?.view else { return }
+        let tabBar = tabBarController.tabBar
+        let page = tabBarController.selectedViewController?.viewIfLoaded
+
+        // Climb from the tab bar until the parent also holds the page.
+        var barBranch: UIView = tabBar
+        while let parent = barBranch.superview,
+              parent !== tabBarController.view,
+              !(page?.isDescendant(of: parent) ?? false) {
+            barBranch = parent
+        }
+        guard let container = barBranch.superview else { return }
+
+        let moved = overlay.superview !== container
+        container.insertSubview(background, belowSubview: barBranch)
+        container.insertSubview(overlay, aboveSubview: background)
+        if moved {
+            background.translatesAutoresizingMaskIntoConstraints = false
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            let root: UIView = tabBarController.view
+            NSLayoutConstraint.activate([
+                background.topAnchor.constraint(equalTo: root.topAnchor),
+                background.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                background.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                background.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                // Top stays on the safe area (toolbar below the status bar).
+                overlay.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+                overlay.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                // Full bleed: content scrolls underneath the floating bar.
+                overlay.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            ])
+        }
+        updateBottomInset()
+    }
+
+    /// Reserve the tab bar's height as safe area so the last card can
+    /// scroll clear of it.
+    private func updateBottomInset() {
+        guard let tabBarController, let hosting = hostingController else { return }
+        let root: UIView = tabBarController.view
+        let tabBar = tabBarController.tabBar
+        let barTop = tabBar.convert(tabBar.bounds, to: root).minY
+        let inset = max(0, root.bounds.maxY - barTop - root.safeAreaInsets.bottom) + 8
+        if abs(hosting.additionalSafeAreaInsets.bottom - inset) > 0.5 {
+            hosting.additionalSafeAreaInsets.bottom = inset
+        }
     }
 
     /// Entering the Sources tab: first time loads sources (cache-first),
@@ -344,28 +357,69 @@ final class DylibCoordinator {
     }
 }
 
-/// Overlay root: the same ContentView as the IPA edition, plus a small
-/// escape hatch back to LiveContainer's native source management page
-/// (the overlay covers it).
+/// Reports layout passes (rotation, size changes) without polling.
+final class OverlayHostingController: UIHostingController<DylibRootView> {
+    var onLayout: (() -> Void)?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        onLayout?()
+    }
+}
+
+/// Overlay root: the same ContentView as the IPA edition, plus a
+/// draggable button back to LiveContainer's native source page.
 struct DylibRootView: View {
     @ObservedObject var state: AppState
     let onShowNativeSources: () -> Void
 
+    // Position as a 0...1 fraction of the movable area, so it survives
+    // rotation and relaunch. Default: bottom trailing.
+    @AppStorage("NativeButtonX", store: AppDefaults.store) private var x = 1.0
+    @AppStorage("NativeButtonY", store: AppDefaults.store) private var y = 1.0
+    @GestureState private var drag = CGSize.zero
+    @State private var buttonSize = CGSize.zero
+
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            ContentView()
-                .environmentObject(state)
-            Button {
-                onShowNativeSources()
-            } label: {
-                Label(L10n.t("LC 原生源页", "LC Sources"), systemImage: "eye.slash")
-                    .font(.footnote)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
+        ContentView()
+            .environmentObject(state)
+            .overlay {
+                GeometryReader { geo in
+                    nativeButton(in: geo.size)
+                }
             }
-            .padding(.trailing, 12)
-            .padding(.bottom, 12)
-        }
+    }
+
+    private func nativeButton(in area: CGSize) -> some View {
+        let margin: CGFloat = 12
+        let width = max(1, area.width - buttonSize.width - margin * 2)
+        let height = max(1, area.height - buttonSize.height - margin * 2)
+        func clamp(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { min(max(v, 0), limit) }
+        let left = clamp(x * width + drag.width, width)
+        let top = clamp(y * height + drag.height, height)
+
+        return Label(L10n.t("LC 原生源页", "LC Sources"), systemImage: "eye.slash")
+            .font(.footnote)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { buttonSize = proxy.size }
+                    .onChange(of: proxy.size) { buttonSize = $0 }
+            })
+            .contentShape(Capsule())
+            .onTapGesture { onShowNativeSources() }
+            .gesture(
+                // Global space: the button moves under the finger.
+                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                    .updating($drag) { value, state, _ in state = value.translation }
+                    .onEnded { value in
+                        x = clamp(x * width + value.translation.width, width) / width
+                        y = clamp(y * height + value.translation.height, height) / height
+                    }
+            )
+            .accessibilityAddTraits(.isButton)
+            .offset(x: margin + left, y: margin + top)
     }
 }
