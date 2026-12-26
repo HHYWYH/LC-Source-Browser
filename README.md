@@ -27,7 +27,6 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot.svg" width="320" alt="源浏览器界面截图">
 </p>
 
 ## 功能

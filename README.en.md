@@ -27,7 +27,6 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot.svg" width="320" alt="Source Browser UI screenshot">
 </p>
 
 ## Features
