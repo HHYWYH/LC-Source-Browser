@@ -37,7 +37,7 @@
 - 历史记录（备份 / 恢复）：见下节。
 
 <p align="center">
-  <img src="docs/screenshots/menu.jpg" width="200" alt="右上角菜单">
+  <img src="docs/screenshots/IMG_4425.png" width="200" alt="右上角菜单">
 </p>
 <p align="center"><sub>右上角菜单：手动添加源、历史记录（备份 / 恢复）、清除全部忽略等</sub></p>
 
@@ -52,9 +52,9 @@
 - 历史安装与历史黑名单两个列表都可收起 / 展开。
 
 <p align="center">
-  <img src="docs/screenshots/history-sources.jpg" width="200" alt="历史记录与历史源">
-  <img src="docs/screenshots/history-installs.jpg" width="200" alt="历史安装">
-  <img src="docs/screenshots/history-blacklist.jpg" width="200" alt="历史黑名单">
+  <img src="docs/screenshots/IMG_4426.png" width="200" alt="历史记录与历史源">
+  <img src="docs/screenshots/IMG_4427.png" width="200" alt="历史安装">
+  <img src="docs/screenshots/IMG_4428.png" width="200" alt="历史黑名单">
 </p>
 <p align="center"><sub>历史记录：导出/导入备份、一键添加历史源、一键逐个重装；历史安装与历史黑名单列表可收起 / 展开</sub></p>
 
