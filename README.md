@@ -5,18 +5,21 @@
 <h1 align="center">源浏览器</h1>
 
 <p align="center">
-  <a href="#english">English</a> | 中文
-</p>
-
-<p align="center">
   在 LiveContainer 里浏览已添加源的全部 App<br>
   卡片列表 · 分类筛选 · 截图详情 · 已安装更新提醒
 </p>
 
 <p align="center">
+  <a href="https://github.com/HHYWYH/LC-Source-Browser/releases"><img src="https://img.shields.io/github/v/release/HHYWYH/LC-Source-Browser?style=flat-square" alt="Release"></a>
+  <a href="https://github.com/HHYWYH/LC-Source-Browser/releases"><img src="https://img.shields.io/github/downloads/HHYWYH/LC-Source-Browser/total?style=flat-square" alt="Downloads"></a>
+  <a href="https://github.com/HHYWYH/LC-Source-Browser/stargazers"><img src="https://img.shields.io/github/stars/HHYWYH/LC-Source-Browser?style=flat-square" alt="Stars"></a>
+  <img src="https://img.shields.io/badge/platform-iOS%2016%2B-lightgrey?style=flat-square" alt="Platform">
+</p>
+
+<p align="center">
   <a href="https://github.com/HHYWYH/LC-Source-Browser/releases"><strong>下载最新版</strong></a>
-  · iOS 16+
-  · <a href="https://github.com/HHYWYH/LC-Source-Browser">点个 Star 支持作者 ⭐</a>
+  · 界面语言跟随系统（中文 / English）
+  · 已在 iOS 27.2.1–27.3.1 上测试
 </p>
 
 <p align="center">
@@ -42,7 +45,7 @@
 ## dylib 版用法
 
 1. LiveContainer 设置里开启开发者模式，并打开「注入到 LiveContainer 自身」开关（`LCLoadTweaksToSelf`），重启 LiveContainer 使其生效。
-2. 到「模块」页导入 `LCSourcesPlugin.dylib`（全局文件夹），点右上角签名按钮（Sign）签名。
+2. 到「模块」页导入 `LCSourcesPlugin.dylib`（全局文件夹），点右上角签名按钮（Sign）签名——**不签名会报 `code signature invalid` 无法加载**。
 3. 切到「源」页面即可使用；点右下角「LC 原生源页」可临时隐藏覆盖层，回到 LiveContainer 原生的源管理页（添加/删除源），切到其他标签页再回来恢复显示。
 
 dylib 只在 LiveContainer 本体进程里激活：被全局注入到其他 guest App 时会立即返回，不显示界面、无轮询、零开销。收藏/忽略等偏好与 IPA 版分开保存。dylib 版没有本地通知与自身更新检查，进入源页面时以徽标提示可更新。
@@ -53,6 +56,8 @@ LiveContainer 的 tweak（dylib）默认只注入 guest App，但开启开发者
 
 - 收藏与忽略：详情页星标或长按卡片可收藏（分类行「收藏」筛选，收藏的更新在列表与通知中优先）；详情页或长按可「忽略此版本」，被忽略的更新不进可更新列表、不发通知，有更新版本发布后重新提醒，可取消忽略。收藏、忽略与排序选择保存在 UserDefaults。
 - 版本历史：详情页列出源中全部版本（版本/构建/日期/大小，标注最新与已安装），带下载链接的版本可直接调起主 LiveContainer 安装，包括旧版本。
+
+同作者的另一个插件：[LC高级后台](https://github.com/HHYWYH/LC-Advanced-Background)——LiveContainer 多任务的 iOS 式卡片后台，含长按窗口模式。
 
 ## 原理
 
@@ -144,150 +149,6 @@ Scripts/generate-app-icon.sh    构建前由内嵌 base64 生成 App 图标 PNG�
 ```
 
 离线校验（无需 Xcode）：
-
-```bash
-python3 scripts/validate.py
-```
-
-
----
-
-<h1 align="center" id="english">Source Browser</h1>
-
-<p align="center">
-  Browse every app from your added sources inside LiveContainer<br>
-  Card list · Category filters · Screenshot details · Installed-app update alerts
-</p>
-
-<p align="center">
-  <a href="https://github.com/HHYWYH/LC-Source-Browser/releases"><strong>Download the latest release</strong></a>
-  · iOS 16+
-  · <a href="https://github.com/HHYWYH/LC-Source-Browser">Star on GitHub ⭐</a>
-</p>
-
-The UI is available in Chinese and English and follows your system language automatically.
-
-## Features
-
-- Browse all apps from the sources added in LiveContainer, with search, source/category filters, sorting, and an "Updates Only" toggle.
-- Tap an app to see screenshots, description, the latest release notes, version history (each version's notes can be expanded), and installed state; install or update directly via the primary LiveContainer.
-- Installed versions are compared automatically; updates show a badge and a local notification. Favorites and ignoring a specific version are supported.
-- Checks for new versions of Source Browser itself automatically, or manually from the menu.
-
-## Download
-
-Download from [Releases](https://github.com/HHYWYH/LC-Source-Browser/releases) (unsigned, iOS 16+). Two forms, same features:
-
-- `LCSourcesPlugin.ipa`: a standalone app imported into LiveContainer. Recommended: launch it in Multitask mode in the primary LiveContainer so the primary instance handles Install/Update.
-- `LCSourcesPlugin.dylib`: a plugin that overlays LiveContainer's Sources tab — open the Sources tab to browse all apps and check for updates, no separate app needed. See below.
-
-See [CHANGELOG.md](CHANGELOG.md) for version history.
-
-## Using the dylib edition
-
-1. In LiveContainer settings, enable Developer Mode and turn on "Inject into LiveContainer itself" (`LCLoadTweaksToSelf`), then restart LiveContainer.
-2. On the Tweaks （模块） tab, import `LCSourcesPlugin.dylib` into the global folder and tap Sign (top right).
-3. Switch to the Sources tab to use it. Tap "LC Sources" at the bottom right to temporarily hide the overlay and return to LiveContainer's native source management page (add/remove sources); switch to another tab and back to show it again.
-
-The dylib only activates in the LiveContainer host process: when globally injected into other guest apps it returns immediately — no UI, no polling, zero overhead. Favorites/ignored-version preferences are stored separately from the IPA edition. The dylib edition has no local notifications or self-update check; updates are shown with a badge when you enter the Sources tab.
-
-## Why both an app and a tweak?
-
-LiveContainer tweaks (dylibs) normally only inject into guest apps, but with Developer Mode's "Inject into LiveContainer itself", global plugins also load into the host process — that's what lets the dylib edition overlay the Sources tab. The IPA edition doesn't depend on that switch and isn't affected by LiveContainer UI changes, so it stays as the stable form. Both share the same source parsing, installed-app scanning, and update detection code.
-
-- Favorites & ignoring: star on the detail page or long-press a card to favorite (filter via the Favorites chip; favorite updates come first in the list and notifications). Ignore a version from the detail page or long-press menu: ignored updates leave the updates list and don't notify, remind again when a newer version ships, and can be unignored. Favorites, ignored versions, and sort order are stored in UserDefaults.
-- Version history: the detail page lists every version in the source (version/build/date/size, marking latest and installed); versions with a download link can be installed via the primary LiveContainer, including older versions.
-
-## How it works
-
-When a guest app runs, LiveContainer sets the `LC_HOME_PATH` environment variable pointing at LiveContainer's original HOME directory. On launch, this app:
-
-1. Scans `$LC_HOME_PATH/Library/Preferences/*.plist` for the plist containing the `LCAltStoreSourceURLs` key and reads the added source URLs (AltStore-style JSON sources). The source list only exists in the primary LiveContainer's preferences; secondary instances (LiveContainer2/3) can't read it. So after each successful read, the app caches the list in UserDefaults and in the App Group at `LiveContainer/SourceBrowser/sources.json`; in a secondary instance it displays from that cache (the list notes "Source list from last sync"). Open the app once in the primary LiveContainer to sync, and secondary instances will show your sources too.
-2. Scans `$LC_HOME_PATH/Documents/Applications/*.app/`, reading each bundle's `Info.plist` (`CFBundleIdentifier` / `CFBundleShortVersionString` / `CFBundleVersion`) for the installed list. If `LCAppInfo.plist` exists and its `LCOrignalBundleIdentifier` (original spelling) is non-empty, that is preferred as the Bundle ID, since LiveContainer may have rewritten it. The original ID, `CFBundleIdentifier`, and folder name (minus the `_<timestamp>` suffix) are all kept as aliases; matching is case- and space-insensitive.
-3. Source JSON is disk-cached (`Caches/SourceBrowser/sources/`, named by source-URL hash, with ETag/Last-Modified metadata): on reopen, the list shows immediately from the last source list and installed cache, then the installed scan and background concurrent refresh run. Unchanged sources (304 or identical content hash) don't republish the list; with a cache, the list republishes once at the end only if something actually changed (progressively when there's no cache). Refresh uses conditional requests with a 10-second timeout; pull-to-refresh forces a fetch. A source that fails to refresh keeps its cache instead of erroring the whole list. Derived entry fields are precomputed at build time, list filtering/counting is a single derivation pass, and entry building plus the installed scan run off the main thread. Each source's JSON is fetched concurrently (sources added in LiveContainer as local file paths are also supported) and `apps[]` is parsed tolerantly (both `versions[]` arrays and legacy top-level `version`/`downloadURL`, `releaseDate`/`date`/`versionDate` fields, screenshot string/object arrays and `{"iphone":[...],"ipad":[...]}` device-grouped formats; relative URLs resolve against the source URL). Shared apps live in the real App Group under `LiveContainer/Applications`; the app resolves that path through LiveContainer's own interface (`LCSharedUtils appGroupPath`) before scanning — note you must not call `containerURL(forSecurityApplicationGroupIdentifier:)` with a hardcoded group ID, because LC's guest hook redirects non-real group IDs to an empty folder. Scan results are merged and de-duplicated with the private directory; when multiple copies of an app exist, the highest version decides updates. In the primary instance, the installed list is also cached to the App Group at `LiveContainer/SourceBrowser/installed.json` (overwritten each time), so secondary instances that can't read the primary's private directory can fill in from cache; the list notes when the installed list includes cache. The "Installed Detection Diagnostics" menu (top right) shows the resolved App Group path, per-folder scan counts, and the detected list.
-4. Source apps are matched to installed apps by Bundle ID, and the highest version in the source decides whether an update is available (version comparison: strip the `v` prefix, split on `.`/`-`/`_`, compare numeric segments numerically; buildVersion breaks ties).
-5. Install/Update invokes the **primary** LiveContainer via the deep link `livecontainer://install?url=<percent-encoded downloadURL>` — only the primary instance can install/manage apps; secondary instances (`livecontainer2://`/`livecontainer3://`) can only launch apps, and invoking install on them just prompts to manage apps in the primary LiveContainer. Recommended: in the primary LiveContainer, long-press this app → Multitask launch; sources read directly and Install/Update is handled by the primary instance. Alternatively, open the app once in the primary instance to sync the source list, convert it to a Shared App, and launch it from a secondary LiveContainer (gray icon); Install still invokes the primary instance, and private apps' installed state there comes from the last primary-instance sync cache. If launched normally (non-multitask) in the primary LiveContainer, tapping Install only prompts to restart for installation without queuing anything, and restarting won't install either — the deep link can't work. Use Multitask mode instead, or tap "Download IPA & Share to Install" on the detail page and choose LiveContainer in the share sheet (or save to Files). If invoking fails, an alert explains and lets you copy the download link to install manually; the same explanation is under "How to Install" in the list's top-right menu.
-
-## Building
-
-The project is managed with [XcodeGen](https://github.com/yonaskolb/XcodeGen); the repo contains only `project.yml` and sources, no `.xcodeproj`.
-
-### Option 1: GitHub Actions unsigned IPA (recommended, no Mac needed)
-
-Push this directory to a GitHub repo and `.github/workflows/build-ipa.yml` will, on a macOS runner:
-
-1. `brew install xcodegen` and `xcodegen generate` the project;
-2. Build with `xcodebuild -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO`;
-3. Package the `.app` into `Payload/` as an unsigned `LCSourcesPlugin.ipa` and upload it as an artifact.
-
-On success the IPA is uploaded as an artifact (`LCSourcesPlugin-ipa`) and automatically published to GitHub Releases using the version in `project.yml` (tag `v<version>`, notes from `RELEASE_NOTES.md`). You can also trigger it manually with `workflow_dispatch` on the Actions page. Builds auto-trigger only when `project.yml` changes.
-
-### Option 2: Local Mac
-
-```bash
-brew install xcodegen
-xcodegen generate
-open LCSourcesPlugin.xcodeproj   # or build / run LCSourcesPluginTests with xcodebuild
-```
-
-Bundle ID is `com.jhon.lcsourcesplugin`, display name 源浏览器 (Source Browser).
-
-## Installing into LiveContainer
-
-1. With the unsigned IPA, open/import it with LiveContainer on your iPhone (long-press the IPA in Files → Share → LiveContainer, or tap "+" inside LiveContainer to import).
-2. Open 源浏览器 (Source Browser) in LiveContainer. On first launch it asks for notification permission (for update alerts) — allowing it is recommended.
-3. The app automatically reads LiveContainer's added sources and installed apps; pull to refresh.
-
-## First use & fallbacks
-
-If sources or the installed list can't be read automatically (e.g. not running inside LiveContainer, or an LC version changed the folder layout):
-
-- Tap "+" (top right) → "Choose LiveContainer Folder" and manually pick LiveContainer's Documents folder (or the `Applications` folder, or the HOME directory — the app locates `Applications` automatically). The choice persists via a security-scoped bookmark and is restored on next launch.
-- Tap "+" (top right) → "Add Source URL Manually" and paste any AltStore-style source JSON URL. Manual sources merge and de-duplicate with LiveContainer's sources and can be removed from the same menu.
-
-The repo includes `sample-source.json` (one `versions[]`-format app + one legacy-format app); host it and add it manually to verify parsing.
-
-## Update alerts: mechanism & limits
-
-- When checks run: sources are refetched and compared on app launch, pull-to-refresh, and manual refresh; returning to the foreground immediately rescans the installed list and re-matches (source refetch still has a 60-second throttle). After tapping Install/Update in the app (including "Download IPA & Share to Install"), installed state is rescanned several times over ~60 seconds, so a finished install leaves the updates list automatically without manual refresh.
-- Local notifications: newly found updates notify via `UNUserNotificationCenter`; already-notified `bundleId + new version + build` pairs are recorded in UserDefaults and won't repeat.
-- Background checks: a `BGAppRefreshTask` is registered (identifier `com.jhon.lcsourcesplugin.refresh`; Info.plist declares `BGTaskSchedulerPermittedIdentifiers` and `fetch`/`processing` background modes), attempting roughly every 4 hours. **But background refresh for guest apps inside LiveContainer is limited by the system and host, so timing is unreliable — opening the app in the foreground is the most reliable way to check.**
-
-## Known limitations
-
-- The shared-apps folder is scanned after resolving the real App Group path through LiveContainer's own interface; if resolution fails (LC version differences), "Installed Detection Diagnostics" in the menu shows the path and per-folder counts for reporting, or use manual folder selection as a fallback.
-- Apps without a `downloadURL` in the source JSON can't be installed, only viewed.
-- Update detection relies on the source and installed package sharing a Bundle ID; apps with a changed Bundle ID and no `LCAppInfo.plist` may not match.
-- Apart from "Download IPA & Share to Install" on the detail page (which downloads the IPA to a temp folder for sharing), the app only displays information and hands off installation; signing and injection remain LiveContainer's job.
-- In a secondary LiveContainer, the source list and private installed list come from the last sync cache (see How it works, points 1 and 3); after adding/removing sources or installing/uninstalling apps in the primary instance, open this app once there to update the cache.
-
-## Project structure
-
-```
-project.yml                     XcodeGen project definition
-LCSourcesPlugin/
-  LCSourcesPluginApp.swift      @main entry, background task registration, notification delegate
-  ContentView.swift             List / search / filters / add source / folder picker / install guide
-  InstallLauncher.swift         Invoke primary LiveContainer install (livecontainer://install)
-  AppDetailView.swift           Detail sheet (info chips, screenshot carousel/fullscreen, about, install deep link, download-IPA share)
-  AppState.swift                ViewModel: merge sources, fetch, update detection, notifications
-  Models.swift                  AltStore source models & tolerant decoding
-  VersionComparator.swift       Version comparison
-  LiveContainerDiscovery.swift  LC_HOME_PATH / source URLs / installed scan, bookmark
-  SourceService.swift           Source JSON fetching
-  NotificationManager.swift     Update local notifications (de-duplicated)
-  Info.plist                    Display name, background modes, BGTask identifier
-  Assets.xcassets/             App icon (AppIcon, single 1024 size)
-LCSourcesPluginTests/           Unit tests (version comparison, source decoding, update detection)
-sample-source.json              Sample source
-CHANGELOG.md                    Version changelog
-RELEASE_NOTES.md                Current release notes (used as the release body when publishing)
-scripts/validate.py             Offline checks (sample source, project.yml, version-comparison mirror cases)
-Scripts/generate-app-icon.sh    Generates the app icon PNG from embedded base64 before building (no binaries in repo)
-.github/workflows/build-ipa.yml GitHub Actions unsigned-IPA build
-```
-
-Offline checks (no Xcode needed):
 
 ```bash
 python3 scripts/validate.py
