@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.openURL) private var openURL
     @State private var showingInstallGuide = false
     @State private var showingInstalledDiagnostics = false
@@ -563,6 +564,8 @@ struct ContentView: View {
                 LazyVStack(spacing: 12) {
                     ForEach(derived.filtered) { entry in
                         AppCard(entry: entry,
+                                downloadPhase: downloads.phase(
+                                    for: entry.app.bundleIdentifier),
                                 onOpen: { selectedEntry = entry },
                                 onInstall: { install(entry) })
                             .equatable()
@@ -618,16 +621,22 @@ struct ContentView: View {
     /// an up-to-date installed app (or one without a download link) opens
     /// the detail sheet instead.
     private func install(_ entry: AppEntry) {
-        if entry.isInstalled && entry.updateInfo == nil {
+        // An in-flight download / ready file takes the tap first
+        // (cancel / install), even for an up-to-date installed app.
+        let phase = downloads.phase(for: entry.app.bundleIdentifier)
+        if phase == nil, entry.isInstalled, entry.updateInfo == nil {
             selectedEntry = entry
         } else if let downloadURL = entry.downloadURL {
-            state.noteInstallLaunched(
+            InstallFlow.start(
                 bundleIdentifier: entry.app.bundleIdentifier,
-                expectedVersion: entry.latestVersion?.version,
-                expectedBuildVersion: entry.latestVersion?.buildVersion)
-            InstallLauncher.launch(downloadURL: downloadURL) {
-                installFailureEntry = entry
-            }
+                downloadURL: downloadURL,
+                noteLaunched: {
+                    state.noteInstallLaunched(
+                        bundleIdentifier: entry.app.bundleIdentifier,
+                        expectedVersion: entry.latestVersion?.version,
+                        expectedBuildVersion: entry.latestVersion?.buildVersion)
+                },
+                onFailure: { installFailureEntry = entry })
         } else {
             selectedEntry = entry
         }
@@ -654,13 +663,15 @@ struct ContentView: View {
 
 struct AppCard: View, Equatable {
     let entry: AppEntry
+    var downloadPhase: DownloadManager.Phase?
     var onOpen: () -> Void
     var onInstall: () -> Void
 
-    /// Closures capture the same entry, so entry equality decides:
-    /// unchanged cards skip re-rendering during refresh/scroll.
+    /// Closures capture the same entry, so entry + download phase
+    /// decide: unchanged cards skip re-rendering during
+    /// refresh/scroll, progress ticks still re-render their card.
     static func == (lhs: AppCard, rhs: AppCard) -> Bool {
-        lhs.entry == rhs.entry
+        lhs.entry == rhs.entry && lhs.downloadPhase == rhs.downloadPhase
     }
 
     var body: some View {
@@ -797,18 +808,33 @@ struct AppCard: View, Equatable {
     }
 
     private var installButtonTitle: String {
+        switch downloadPhase {
+        case .downloading(let fraction):
+            // Tap cancels. Fraction stays 0 without Content-Length.
+            return fraction > 0
+                ? "\(Int(fraction * 100))% · " + L10n.t("取消", "Cancel")
+                : L10n.t("下载中 · 取消", "Downloading · Cancel")
+        case .ready:
+            return L10n.t("安装", "Install")
+        case .failed:
+            return L10n.t("重试", "Retry")
+        case nil:
+            break
+        }
         if entry.updateInfo != nil { return L10n.t("更新", "Update") }
         if entry.isInstalled { return L10n.t("已安装", "Installed") }
         return entry.downloadURL == nil ? L10n.t("详情", "Details") : L10n.t("+ 安装", "+ Install")
     }
 
     private var installButtonBackground: Color {
+        if downloadPhase != nil { return Color.accentColor.opacity(0.14) }
         if entry.updateInfo != nil { return Color.orange.opacity(0.18) }
         if entry.isInstalled { return Color.secondary.opacity(0.12) }
         return Color.accentColor.opacity(0.14)
     }
 
     private var installButtonForeground: Color {
+        if downloadPhase != nil { return .accentColor }
         if entry.updateInfo != nil { return .orange }
         if entry.isInstalled { return .secondary }
         return .accentColor

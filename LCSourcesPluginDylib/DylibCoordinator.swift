@@ -71,9 +71,6 @@ final class DylibCoordinator {
     /// leave the Sources tab and come back.
     private var hiddenForThisVisit = false
     private var didInitialLoad = false
-    /// Non-interactive download speed/ETA pill (progress probe).
-    private var progressPill: UILabel?
-    private var progressHideWork: DispatchWorkItem?
 
     private init() {}
 
@@ -96,12 +93,9 @@ final class DylibCoordinator {
             self, selector: #selector(hostDefaultsChanged(_:)),
             name: UserDefaults.didChangeNotification,
             object: UserDefaults.standard)
-        // Progress probe: hook LC's download delegate if present;
-        // no-ops (official UI unchanged) when it cannot be found.
-        DownloadProgressProbe.installIfPossible()
-        center.addObserver(
-            self, selector: #selector(downloadProgress(_:)),
-            name: DownloadProgressProbe.notificationName, object: nil)
+        // Route B: clear stale self-downloaded IPAs from previous
+        // sessions (ready files of this session are kept).
+        DownloadManager.shared.cleanupStaleDownloads()
         updateCountCancellable = AppState.shared.$updateCount
             .receive(on: DispatchQueue.main)
             .sink { [weak self] count in
@@ -146,73 +140,6 @@ final class DylibCoordinator {
             self.didInitialLoad = true
             await AppState.shared.load()
         }
-    }
-
-    /// Show speed/ETA in a small pill at the top of the App page,
-    /// beside — never covering — LiveContainer's official download
-    /// card (its cancel button and replace confirmation stay usable).
-    /// The pill ignores touches and hides itself when updates stop.
-    @objc private func downloadProgress(_ notification: Notification) {
-        guard let tabBarController, !isSourcesTabSelected,
-              let info = notification.userInfo,
-              let done = info["done"] as? Int64,
-              let total = info["total"] as? Int64 else { return }
-        if total > 0, done >= total {
-            progressPill?.isHidden = true
-            return
-        }
-        let speed = info["speed"] as? Double ?? 0
-        let eta = info["eta"] as? Double ?? -1
-        func megabytes(_ bytes: Double) -> String {
-            String(format: "%.1f MB", bytes / 1_000_000)
-        }
-        var text = total > 0
-            ? "\(megabytes(Double(done))) / \(megabytes(Double(total)))"
-            : megabytes(Double(done))
-        if speed > 0 {
-            text += " · \(megabytes(speed))/s"
-        }
-        if eta >= 0 {
-            text += eta >= 60
-                ? " · " + L10n.t("约 \(Int(eta) / 60) 分钟", "~\(Int(eta) / 60) min left")
-                : " · " + L10n.t("约 \(Int(eta)) 秒", "~\(Int(eta))s left")
-        }
-        let pill: UILabel
-        if let existing = progressPill {
-            pill = existing
-        } else {
-            pill = UILabel()
-            pill.font = .preferredFont(forTextStyle: .footnote)
-            pill.textColor = .label
-            pill.backgroundColor = UIColor.secondarySystemBackground
-                .withAlphaComponent(0.92)
-            pill.layer.cornerRadius = 14
-            pill.layer.masksToBounds = true
-            pill.textAlignment = .center
-            pill.isUserInteractionEnabled = false
-            pill.translatesAutoresizingMaskIntoConstraints = false
-            progressPill = pill
-        }
-        if pill.superview !== tabBarController.view {
-            tabBarController.view.addSubview(pill)
-            NSLayoutConstraint.activate([
-                pill.centerXAnchor.constraint(
-                    equalTo: tabBarController.view.centerXAnchor),
-                pill.topAnchor.constraint(
-                    equalTo: tabBarController.view.safeAreaLayoutGuide.topAnchor,
-                    constant: 8),
-                pill.heightAnchor.constraint(equalToConstant: 28),
-            ])
-        }
-        pill.text = "  \(text)  "
-        pill.isHidden = false
-        tabBarController.view.bringSubviewToFront(pill)
-        progressHideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.progressPill?.isHidden = true
-        }
-        progressHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
     }
 
     // MARK: Tab bar discovery
@@ -328,7 +255,6 @@ final class DylibCoordinator {
         guard index != lastKnownSelectedIndex else { return }
         lastKnownSelectedIndex = index
         if isSourcesTabSelected {
-            progressPill?.isHidden = true
             if !hiddenForThisVisit {
                 mountOverlayIfNeeded(in: tabBarController)
                 setOverlayHidden(false)

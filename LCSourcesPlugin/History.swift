@@ -307,6 +307,9 @@ final class HistoryStore: ObservableObject {
     private var reinstallTask: Task<Void, Never>?
     private var decisionContinuation: CheckedContinuation<ReinstallDecision, Never>?
     private var launchFailed = false
+    /// Bundle id the queue is currently downloading/installing, so
+    /// stop/skip can cancel its DownloadManager task (dylib).
+    private var currentReinstallID: String?
 
     /// Reinstall records one at a time. LiveContainer ignores a new
     /// install request while one is already running, so each next
@@ -333,6 +336,9 @@ final class HistoryStore: ObservableObject {
         if reinstallAwaitingDecision {
             reinstallDecision(.stop)
         } else {
+            if let currentReinstallID {
+                DownloadManager.shared.cancel(currentReinstallID)
+            }
             reinstallTask?.cancel()
             isReinstalling = false
             reinstallStatus = nil
@@ -371,23 +377,65 @@ final class HistoryStore: ObservableObject {
                 attempt += 1
                 launchFailed = false
                 reinstallAwaitingDecision = false
+                currentReinstallID = record.bundleIdentifier
                 reinstallStatus = L10n.t(
                     "正在重装 \(record.name)（\(offset + 1)/\(records.count)）…",
                     "Reinstalling \(record.name) (\(offset + 1)/\(records.count))…")
-                state.noteInstallLaunched(
+                // dylib: DownloadManager downloads first; the
+                // install note + 240s timeout start at file
+                // handoff to LC, not at download start. Retry
+                // after a timeout re-hands the ready file; retry
+                // after a download failure re-downloads.
+                var handedOffAt: Date?
+                InstallFlow.start(
                     bundleIdentifier: record.bundleIdentifier,
-                    expectedVersion: expectedVersion)
-                InstallLauncher.launch(downloadURL: downloadURL) { [weak self] in
-                    Task { @MainActor in self?.launchFailed = true }
-                }
-                // Wait for a scan to confirm installation. Poll the
-                // installed scan (cheap, local) until satisfied, the
-                // launch fails, or the timeout pauses for a decision.
-                let deadline = Date().addingTimeInterval(240)
+                    downloadURL: downloadURL,
+                    noteLaunched: {
+                        handedOffAt = Date()
+                        state.noteInstallLaunched(
+                            bundleIdentifier: record.bundleIdentifier,
+                            expectedVersion: expectedVersion)
+                    },
+                    onFailure: { [weak self] in
+                        Task { @MainActor in self?.launchFailed = true }
+                    },
+                    toggleCancel: false)
+                #if !LCS_DYLIB
+                handedOffAt = Date()
+                #endif
+                // Poll: download phase (dylib), then scan-confirm
+                // installation until satisfied, launch/download
+                // failure, or the post-handoff timeout.
                 var satisfied = false
-                while Date() < deadline {
+                var downloadFailed = false
+                while true {
                     if Task.isCancelled { return }
-                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    #if LCS_DYLIB
+                    switch DownloadManager.shared.phase(
+                        for: record.bundleIdentifier) {
+                    case .downloading(let fraction):
+                        reinstallStatus = fraction > 0
+                            ? L10n.t(
+                                "正在下载 \(record.name) \(Int(fraction * 100))%（\(offset + 1)/\(records.count)）…",
+                                "Downloading \(record.name) \(Int(fraction * 100))% (\(offset + 1)/\(records.count))…")
+                            : L10n.t(
+                                "正在下载 \(record.name)（\(offset + 1)/\(records.count)）…",
+                                "Downloading \(record.name) (\(offset + 1)/\(records.count))…")
+                        continue
+                    case .failed:
+                        downloadFailed = true
+                    case .ready:
+                        // Finished while app inactive: hand off now.
+                        if handedOffAt == nil {
+                            DownloadManager.shared.install(
+                                record.bundleIdentifier)
+                        }
+                    case nil:
+                        break
+                    }
+                    if downloadFailed { break }
+                    #endif
                     await state.refreshInstalledOnly()
                     if isSatisfied(record: record,
                                    expectedVersion: expectedVersion,
@@ -396,10 +444,17 @@ final class HistoryStore: ObservableObject {
                         break
                     }
                     if launchFailed { break }
+                    if let handedOffAt,
+                       Date() > handedOffAt.addingTimeInterval(240) {
+                        break
+                    }
                 }
                 if satisfied { break attemptLoop }
                 if Task.isCancelled { return }
-                reinstallStatus = launchFailed
+                reinstallStatus = downloadFailed
+                    ? L10n.t("\(record.name) 下载失败，可重试或跳过",
+                             "Download of \(record.name) failed; retry or skip")
+                    : launchFailed
                     ? L10n.t("未能调起 \(record.name) 的安装，可重试或跳过",
                              "Couldn't start installing \(record.name); retry or skip")
                     : L10n.t("\(record.name) 等待安装超时（可能还在下载或等待确认），可继续等待重试或跳过",
@@ -411,9 +466,12 @@ final class HistoryStore: ObservableObject {
                 }
                 reinstallAwaitingDecision = false
                 switch decision {
-                case .skip: break attemptLoop
+                case .skip:
+                    DownloadManager.shared.cancel(record.bundleIdentifier)
+                    break attemptLoop
                 case .retry: continue attemptLoop
                 case .stop:
+                    DownloadManager.shared.cancel(record.bundleIdentifier)
                     reinstallStatus = nil
                     return
                 }
@@ -440,6 +498,7 @@ struct HistoryView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var history = HistoryStore.shared
+    @ObservedObject private var downloads = DownloadManager.shared
     @State private var selectedEntry: AppEntry?
     @State private var showingImporter = false
     @State private var exportFile: ExportFile?
@@ -636,6 +695,7 @@ struct HistoryView: View {
     private func appRow(_ record: HistoryAppRecord) -> some View {
         if let entry = entryByID[record.id] {
             AppCard(entry: entry,
+                    downloadPhase: downloads.phase(for: record.id),
                     onOpen: { selectedEntry = entry },
                     onInstall: { history.startReinstall([record]) })
         } else {

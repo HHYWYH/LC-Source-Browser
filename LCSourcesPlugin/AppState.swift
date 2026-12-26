@@ -581,6 +581,8 @@ final class AppState: ObservableObject {
                 && $0.isInstalled && $0.updateInfo == nil
         }
         if pendingInstall.isSatisfied(by: installed) || entrySettled {
+            DownloadManager.shared.clearReady(
+                pendingInstall.bundleIdentifier)
             self.pendingInstall = nil
             pendingPollTask?.cancel()
             pendingPollTask = nil

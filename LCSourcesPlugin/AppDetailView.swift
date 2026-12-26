@@ -4,6 +4,7 @@ import UIKit
 struct AppDetailView: View {
     let entry: AppEntry
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
 
     /// Live copy from AppState (same id), so installed status in this
@@ -208,16 +209,19 @@ struct AppDetailView: View {
             HStack(spacing: 10) {
                 Button {
                     if let downloadURL = currentEntry.downloadURL {
-                        state.noteInstallLaunched(
+                        InstallFlow.start(
                             bundleIdentifier: currentEntry.app.bundleIdentifier,
-                            expectedVersion: currentEntry.latestVersion?.version,
-                            expectedBuildVersion: currentEntry.latestVersion?.buildVersion)
-                        InstallLauncher.launch(downloadURL: downloadURL) {
-                            showInstallFailure = true
-                        }
+                            downloadURL: downloadURL,
+                            noteLaunched: {
+                                state.noteInstallLaunched(
+                                    bundleIdentifier: currentEntry.app.bundleIdentifier,
+                                    expectedVersion: currentEntry.latestVersion?.version,
+                                    expectedBuildVersion: currentEntry.latestVersion?.buildVersion)
+                            },
+                            onFailure: { showInstallFailure = true })
                     }
                 } label: {
-                    Label(primaryButtonTitle, systemImage: "arrow.down.app")
+                    Label(primaryButtonTitle, systemImage: primaryButtonIcon)
                         .font(.subheadline)
                         .fontWeight(.semibold)
                         .foregroundStyle(Color.white)
@@ -305,9 +309,30 @@ struct AppDetailView: View {
     }
 
     private var primaryButtonTitle: String {
+        switch downloads.phase(for: currentEntry.app.bundleIdentifier) {
+        case .downloading(let fraction):
+            return fraction > 0
+                ? L10n.t("下载中 \(Int(fraction * 100))% · 点按取消",
+                         "Downloading \(Int(fraction * 100))% · Tap to Cancel")
+                : L10n.t("下载中 · 点按取消", "Downloading · Tap to Cancel")
+        case .ready:
+            return L10n.t("安装", "Install")
+        case .failed:
+            return L10n.t("重试", "Retry")
+        case nil:
+            break
+        }
         if currentEntry.updateInfo != nil { return L10n.t("更新", "Update") }
         if currentEntry.isInstalled { return L10n.t("重新安装", "Reinstall") }
         return L10n.t("+ 安装", "+ Install")
+    }
+
+    private var primaryButtonIcon: String {
+        if case .downloading = downloads.phase(
+            for: currentEntry.app.bundleIdentifier) {
+            return "xmark.circle"
+        }
+        return "arrow.down.app"
     }
 
     private func downloadIPA() {
@@ -505,14 +530,17 @@ struct AppDetailView: View {
 
     private func install(_ version: AppVersion) {
         guard let downloadURL = currentEntry.downloadURL(for: version) else { return }
-        state.noteInstallLaunched(
+        InstallFlow.start(
             bundleIdentifier: currentEntry.app.bundleIdentifier,
-            expectedVersion: version.version,
-            expectedBuildVersion: version.buildVersion,
-            exactVersionMatch: true)
-        InstallLauncher.launch(downloadURL: downloadURL) {
-            showInstallFailure = true
-        }
+            downloadURL: downloadURL,
+            noteLaunched: {
+                state.noteInstallLaunched(
+                    bundleIdentifier: currentEntry.app.bundleIdentifier,
+                    expectedVersion: version.version,
+                    expectedBuildVersion: version.buildVersion,
+                    exactVersionMatch: true)
+            },
+            onFailure: { showInstallFailure = true })
     }
 
     private func versionText(_ version: AppVersion) -> String {
