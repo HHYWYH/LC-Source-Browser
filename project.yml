@@ -1,4 +1,4 @@
-# v1.16: IPA + dylib edition (release notes card UI refresh, same version)
+# v1.16.1 (test): IPA + dylib edition, same version for both targets
 name: LCSourcesPlugin
 options:
   bundleIdPrefix: com.jhon
@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.16"
-    CURRENT_PROJECT_VERSION: "26"
+    MARKETING_VERSION: "1.16.1"
+    CURRENT_PROJECT_VERSION: "27"
 targets:
   LCSourcesPlugin:
     type: application
