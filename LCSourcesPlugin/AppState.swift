@@ -2,6 +2,9 @@
 import BackgroundTasks
 #endif
 import Foundation
+#if LCS_DYLIB
+import UIKit
+#endif
 
 @MainActor
 final class AppState: ObservableObject {
@@ -308,6 +311,7 @@ final class AppState: ObservableObject {
             sourceNames = []
             errors = []
             lastLoadedAt = Date()
+            recordHistory()
             return
         }
 
@@ -386,6 +390,7 @@ final class AppState: ObservableObject {
         }
         isRefreshing = false
         lastLoadedAt = Date()
+        recordHistory()
 
         #if !LCS_DYLIB
         // dylib edition: no local notifications (they would be posted
@@ -460,6 +465,8 @@ final class AppState: ObservableObject {
         }.value
         applyDiscovery(discovery, includeSourceCacheFlag: false)
         await rematchEntries()
+        HistoryStore.shared.recordInstalled(
+            installedApps: installedApps, entries: entries)
         clearPendingInstallIfSatisfied()
     }
 
@@ -580,16 +587,119 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: History recording
+
+    /// Snapshot current sources + scan-confirmed installs into
+    /// history. Called after loads and installed-only refreshes;
+    /// tapping Install alone never records anything.
+    private func recordHistory() {
+        var nameByURL: [String: String] = [:]
+        for entry in entries {
+            let key = SourceURLNormalizer.normalized(entry.sourceURL)
+            if nameByURL[key] == nil { nameByURL[key] = entry.sourceName }
+        }
+        HistoryStore.shared.recordSources(sourceURLs.map { url in
+            (name: nameByURL[SourceURLNormalizer.normalized(url)] ?? "",
+             url: url)
+        })
+        HistoryStore.shared.recordInstalled(
+            installedApps: installedApps, entries: entries)
+    }
+
     // MARK: Manual sources / folder
 
-    func addManualSource(_ url: URL) async {
+    /// Add a source. dylib edition: hand it to LiveContainer itself
+    /// via the official `livecontainer://source?url=` deep link so
+    /// the native Sources page and this overlay share one list; only
+    /// if that cannot be confirmed does it fall back to the plugin's
+    /// own manual list. IPA edition keeps the manual list (it runs
+    /// in a guest and cannot write the host's list).
+    func addManualSource(_ url: URL, reload: Bool = true) async {
+        HistoryStore.shared.noteSourceExplicitlyAdded(url)
+        #if LCS_DYLIB
+        if await Self.addSourceToLiveContainer(url) {
+            // Confirmed in the host list: drop any manual copy.
+            LiveContainerDiscovery.manualSourceURLs =
+                LiveContainerDiscovery.manualSourceURLs.filter {
+                    SourceURLNormalizer.normalized($0)
+                        != SourceURLNormalizer.normalized(url)
+                }
+            if reload { await load() }
+            return
+        }
+        #endif
         var manual = LiveContainerDiscovery.manualSourceURLs
-        if !manual.contains(url) {
+        if !SourceURLNormalizer.contains(manual, url) {
             manual.append(url)
             LiveContainerDiscovery.manualSourceURLs = manual
         }
+        if reload { await load() }
+    }
+
+    /// Add many sources one at a time (history restore). Sequential
+    /// with confirmation each time: firing deep links back-to-back
+    /// risks LiveContainer coalescing them.
+    func addSourcesBatch(_ urls: [URL]) async {
+        for url in urls {
+            await addManualSource(url, reload: false)
+        }
         await load()
     }
+
+    #if LCS_DYLIB
+    /// Open the official add-source deep link and poll the host
+    /// defaults until the URL shows up (LC saves before refreshing,
+    /// so this confirms persistence, not just receipt).
+    static func addSourceToLiveContainer(_ source: URL) async -> Bool {
+        if let existing = LiveContainerDiscovery.hostSourceURLs(),
+           SourceURLNormalizer.contains(existing, source) {
+            return true
+        }
+        var components = URLComponents()
+        components.scheme = "livecontainer"
+        components.host = "source"
+        components.queryItems = [URLQueryItem(
+            name: "url", value: source.absoluteString)]
+        guard let link = components.url else { return false }
+        let opened = await withCheckedContinuation {
+            (continuation: CheckedContinuation<Bool, Never>) in
+            UIApplication.shared.open(link, options: [:]) { success in
+                continuation.resume(returning: success)
+            }
+        }
+        guard opened else { return false }
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if let current = LiveContainerDiscovery.hostSourceURLs(),
+               SourceURLNormalizer.contains(current, source) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// One-time migration (dylib edition): push manually added
+    /// sources into LiveContainer's own list via the deep link,
+    /// removing each manual copy only after confirmation. Failures
+    /// stay manual and are retried on the next launch.
+    func migrateManualSourcesToLiveContainer() async {
+        let manual = LiveContainerDiscovery.manualSourceURLs
+        guard !manual.isEmpty else { return }
+        var migratedAny = false
+        for url in manual {
+            HistoryStore.shared.noteSourceExplicitlyAdded(url)
+            if await Self.addSourceToLiveContainer(url) {
+                LiveContainerDiscovery.manualSourceURLs =
+                    LiveContainerDiscovery.manualSourceURLs.filter {
+                        SourceURLNormalizer.normalized($0)
+                            != SourceURLNormalizer.normalized(url)
+                    }
+                migratedAny = true
+            }
+        }
+        if migratedAny { await load() }
+    }
+    #endif
 
     func removeManualSource(_ url: URL) async {
         LiveContainerDiscovery.manualSourceURLs =

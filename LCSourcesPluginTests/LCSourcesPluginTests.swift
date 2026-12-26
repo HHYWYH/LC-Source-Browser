@@ -726,3 +726,28 @@ final class SourcePreferencesTests: XCTestCase {
         XCTAssertEqual(LiveContainerDiscovery.sourceURLs(inPreferencesOf: home), [])
     }
 }
+
+final class HistoryTests: XCTestCase {
+    func testSourceURLNormalization() {
+        XCTAssertEqual(
+            SourceURLNormalizer.normalized("HTTPS://Example.COM:443/a.json/"),
+            SourceURLNormalizer.normalized("https://example.com/a.json"))
+        XCTAssertTrue(SourceURLNormalizer.contains(
+            [URL(string: "https://example.com/a.json/")!],
+            URL(string: "https://EXAMPLE.com/a.json")!))
+    }
+
+    func testBackupRoundTrip() throws {
+        let backup = HistoryBackup(
+            v: 1,
+            s: [["AltStore", "https://apps.altstore.io"]],
+            a: [["com.example.app", "Example", "1.2.3",
+                 "https://apps.altstore.io", "https://example.com/app.ipa"]])
+        let data = try JSONEncoder().encode(backup)
+        let decoded = try JSONDecoder().decode(HistoryBackup.self, from: data)
+        XCTAssertEqual(decoded.v, 1)
+        XCTAssertEqual(decoded.s.first?.last, "https://apps.altstore.io")
+        XCTAssertEqual(decoded.a.first?.first, "com.example.app")
+        XCTAssertEqual(decoded.a.first?.count, 5)
+    }
+}

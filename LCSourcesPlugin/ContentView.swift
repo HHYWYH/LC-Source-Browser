@@ -15,6 +15,8 @@ struct ContentView: View {
     @State private var onlyUpdates = false
     @State private var selectedEntry: AppEntry?
     @State private var showingAddSource = false
+    @State private var showingHistory = false
+    @State private var showingDeleteSourceHint = false
     @State private var showingFolderImporter = false
     @State private var folderError: String?
 
@@ -112,6 +114,17 @@ struct ContentView: View {
             }
             .sheet(item: $selectedEntry) { entry in
                 AppDetailView(entry: entry)
+            }
+            .sheet(isPresented: $showingHistory) {
+                HistoryView()
+                    .environmentObject(state)
+            }
+            .alert(L10n.t("删除源", "Remove Source"),
+                   isPresented: $showingDeleteSourceHint) {
+                Button(L10n.t("好", "OK"), role: .cancel) {}
+            } message: {
+                Text(L10n.t("源与 LiveContainer 原生源页共用同一份列表，删除源请点「LC 原生源页」在原生页面操作。",
+                            "Sources are shared with LiveContainer's native Sources page. To remove one, tap \"LC Sources\" and delete it there."))
             }
             .sheet(isPresented: $showingAddSource) {
                 AddSourceView { url in
@@ -230,6 +243,19 @@ struct ContentView: View {
                 categoryChips(derived)
             }
             content(derived)
+                // Horizontal swipe cycles categories (wrapping both
+                // ways). Simultaneous so list scrolling and card taps
+                // keep working; only a clearly horizontal drag counts.
+                // Attached to content (list AND empty states) so an
+                // empty category can be swiped out of; the chip strip
+                // above keeps its own horizontal scrolling.
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 30)
+                        .onEnded { value in
+                            switchCategory(translation: value.translation,
+                                           derived: derived)
+                        }
+                )
         }
         .background(Color(.systemGroupedBackground))
         .onReceive(NotificationCenter.default.publisher(
@@ -266,12 +292,26 @@ struct ContentView: View {
                     Button(role: .destructive) {
                         Task { await state.removeManualSource(url) }
                     } label: {
-                        Label(L10n.t("移除手动源 \(url.host ?? url.absoluteString)", "Remove Source \(url.host ?? url.absoluteString)"),
+                        Label(L10n.t("移除未同步手动源 \(url.host ?? url.absoluteString)", "Remove Unsynced Source \(url.host ?? url.absoluteString)"),
                               systemImage: "trash")
                     }
                 }
             }
             Divider()
+            Button {
+                showingHistory = true
+            } label: {
+                Label(L10n.t("历史记录（备份/恢复）", "History (Backup / Restore)"),
+                      systemImage: "clock.arrow.circlepath")
+            }
+            #if LCS_DYLIB
+            Button {
+                showingDeleteSourceHint = true
+            } label: {
+                Label(L10n.t("删除源（在原生源页）", "Remove Source (Native Page)"),
+                      systemImage: "trash")
+            }
+            #endif
             Button {
                 showingInstalledDiagnostics = true
             } label: {
@@ -407,10 +447,6 @@ struct ContentView: View {
                     .lineLimit(1)
             }
             Spacer()
-            if state.updateCount > 0 {
-                Text(L10n.t("\(state.updateCount) 个可更新", "\(state.updateCount) updates"))
-                    .font(.caption).foregroundStyle(.orange)
-            }
             Toggle(isOn: $onlyUpdates) { Text(L10n.t("仅看可更新", "Updates Only")) }
                 .toggleStyle(.switch)
                 .fixedSize()
@@ -420,30 +456,67 @@ struct ContentView: View {
         .padding(.vertical, 8)
     }
 
+    /// Stable ScrollViewReader ids for the category chips.
+    private func chipID(for category: String?) -> String {
+        switch category {
+        case Self.installedCategory: return "chip-installed"
+        case Self.favoritesCategory: return "chip-favorites"
+        case nil: return "chip-all"
+        default: return "chip-category-\(category ?? "")"
+        }
+    }
+
+    /// Swipe left/right to move through [已安装, 收藏, 全部, categories…],
+    /// wrapping around at both ends (past the last category wraps back
+    /// to 已安装, and vice versa).
+    private func switchCategory(translation: CGSize, derived: Derived) {
+        let dx = translation.width, dy = translation.height
+        guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
+        let tabs: [String?] = [Self.installedCategory, Self.favoritesCategory, nil]
+            + derived.categoryCounts.map { $0.name as String? }
+        guard tabs.count > 1 else { return }
+        let index = tabs.firstIndex(of: selectedCategory) ?? 2
+        let next = (index + (dx < 0 ? 1 : -1) + tabs.count) % tabs.count
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedCategory = tabs[next]
+        }
+    }
+
     private func categoryChips(_ derived: Derived) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                categoryChip(title: L10n.t("已安装", "Installed"), count: derived.installedCount,
-                             isSelected: selectedCategory == Self.installedCategory) {
-                    selectedCategory = Self.installedCategory
-                }
-                categoryChip(title: L10n.t("收藏", "Favorites"), count: derived.favoritesCount,
-                             isSelected: selectedCategory == Self.favoritesCategory) {
-                    selectedCategory = Self.favoritesCategory
-                }
-                categoryChip(title: L10n.t("全部", "All"), count: derived.baseCount,
-                             isSelected: selectedCategory == nil) {
-                    selectedCategory = nil
-                }
-                ForEach(derived.categoryCounts, id: \.name) { item in
-                    categoryChip(title: item.name, count: item.count,
-                                 isSelected: selectedCategory == item.name) {
-                        selectedCategory = item.name
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    categoryChip(title: L10n.t("已安装", "Installed"), count: derived.installedCount,
+                                 isSelected: selectedCategory == Self.installedCategory) {
+                        selectedCategory = Self.installedCategory
+                    }
+                    .id(chipID(for: Self.installedCategory))
+                    categoryChip(title: L10n.t("收藏", "Favorites"), count: derived.favoritesCount,
+                                 isSelected: selectedCategory == Self.favoritesCategory) {
+                        selectedCategory = Self.favoritesCategory
+                    }
+                    .id(chipID(for: Self.favoritesCategory))
+                    categoryChip(title: L10n.t("全部", "All"), count: derived.baseCount,
+                                 isSelected: selectedCategory == nil) {
+                        selectedCategory = nil
+                    }
+                    .id(chipID(for: nil))
+                    ForEach(derived.categoryCounts, id: \.name) { item in
+                        categoryChip(title: item.name, count: item.count,
+                                     isSelected: selectedCategory == item.name) {
+                            selectedCategory = item.name
+                        }
+                        .id(chipID(for: item.name))
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .onChange(of: selectedCategory) { newValue in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(chipID(for: newValue), anchor: .center)
+                }
+            }
         }
     }
 
@@ -791,8 +864,13 @@ struct AddSourceView: View {
                         .autocorrectionDisabled()
                 }
                 Section {
+                    #if LCS_DYLIB
+                    Text(L10n.t("添加的源会同步到 LiveContainer 原生源页，与原生页面共用同一份列表。", "Added sources sync to LiveContainer's native Sources page — one shared list."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    #else
                     Text(L10n.t("手动添加的源会与 LiveContainer 中已添加的源合并显示。", "Manually added sources are merged with the sources added in LiveContainer."))
                         .font(.footnote).foregroundStyle(.secondary)
+                    #endif
                 }
             }
             .navigationTitle(L10n.t("添加源", "Add Source"))
