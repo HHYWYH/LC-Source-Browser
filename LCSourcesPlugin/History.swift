@@ -600,6 +600,7 @@ struct HistoryView: View {
                 Label(L10n.t("一键逐个重装未安装（\(missingApps.count)）",
                              "Reinstall Missing One by One (\(missingApps.count))"),
                       systemImage: "arrow.down.app")
+                    .foregroundStyle(Color.accentColor)
             }
             .disabled(missingApps.isEmpty || history.isReinstalling)
             if let status = history.reinstallStatus {
