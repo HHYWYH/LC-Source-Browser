@@ -221,12 +221,12 @@ struct AppDetailView: View {
                             onFailure: { showInstallFailure = true })
                     }
                 } label: {
-                    Label(primaryButtonTitle, systemImage: primaryButtonIcon)
+                    primaryButtonLabel
                         .font(.subheadline)
                         .fontWeight(.semibold)
                         .foregroundStyle(Color.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                        .padding(.vertical, 10)
                         .background(currentEntry.downloadURL == nil
                                         ? Color.secondary.opacity(0.4)
                                         : Color.accentColor,
@@ -308,13 +308,25 @@ struct AppDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private var primaryButtonLabel: some View {
+        if case .downloading(let fraction) = downloads.phase(
+            for: currentEntry.app.bundleIdentifier) {
+            HStack(spacing: 8) {
+                DownloadProgressRing(fraction: fraction,
+                                     color: .white, size: 26)
+                Text(L10n.t("下载中 · 点按取消",
+                            "Downloading · Tap to Cancel"))
+            }
+        } else {
+            Label(primaryButtonTitle, systemImage: primaryButtonIcon)
+        }
+    }
+
     private var primaryButtonTitle: String {
         switch downloads.phase(for: currentEntry.app.bundleIdentifier) {
-        case .downloading(let fraction):
-            return fraction > 0
-                ? L10n.t("下载中 \(Int(fraction * 100))% · 点按取消",
-                         "Downloading \(Int(fraction * 100))% · Tap to Cancel")
-                : L10n.t("下载中 · 点按取消", "Downloading · Tap to Cancel")
+        case .downloading:
+            return L10n.t("下载中 · 点按取消", "Downloading · Tap to Cancel")
         case .ready:
             return L10n.t("安装", "Install")
         case .failed:

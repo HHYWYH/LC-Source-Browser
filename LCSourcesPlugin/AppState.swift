@@ -101,6 +101,31 @@ final class AppState: ObservableObject {
         applyEntryPreferences()
     }
 
+    /// Ignore the currently offered update version of every app
+    /// with an update available. Only these versions are ignored;
+    /// a newer release of any of them prompts again.
+    func ignoreAllUpdates() {
+        for entry in entries where entry.updateInfo != nil {
+            guard let latest = entry.latestVersion else { continue }
+            ignoredVersions.insert(IgnoredVersions.key(
+                bundleIdentifier: entry.app.bundleIdentifier,
+                version: latest.version, buildVersion: latest.buildVersion))
+        }
+        AppDefaults.store.set(Array(ignoredVersions).sorted(),
+                                  forKey: Self.ignoredVersionsKey)
+        applyEntryPreferences()
+    }
+
+    /// Drop every ignored-version record; updates that are still
+    /// the latest offered version prompt again.
+    func clearAllIgnoredUpdates() {
+        guard !ignoredVersions.isEmpty else { return }
+        ignoredVersions = []
+        AppDefaults.store.set([String](),
+                                  forKey: Self.ignoredVersionsKey)
+        applyEntryPreferences()
+    }
+
     func unignoreUpdate(_ entry: AppEntry) {
         guard let latest = entry.latestVersion else { return }
         ignoredVersions.remove(IgnoredVersions.key(

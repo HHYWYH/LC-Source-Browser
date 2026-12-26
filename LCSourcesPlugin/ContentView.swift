@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var showingAddSource = false
     @State private var showingHistory = false
     @State private var showingDeleteSourceHint = false
+    @State private var ignoreAllCount: Int?
+    @State private var clearIgnoresCount: Int?
     @State private var showingFolderImporter = false
     @State private var folderError: String?
 
@@ -126,6 +128,36 @@ struct ContentView: View {
             } message: {
                 Text(L10n.t("源与 LiveContainer 原生源页共用同一份列表，删除源请点「LC 原生源页」在原生页面操作。",
                             "Sources are shared with LiveContainer's native Sources page. To remove one, tap \"LC Sources\" and delete it there."))
+            }
+            .alert(L10n.t("忽略所有更新", "Ignore All Updates"), isPresented: Binding(
+                get: { ignoreAllCount != nil },
+                set: { if !$0 { ignoreAllCount = nil } }
+            )) {
+                Button(L10n.t("忽略", "Ignore")) {
+                    state.ignoreAllUpdates()
+                    ignoreAllCount = nil
+                }
+                Button(L10n.t("取消", "Cancel"), role: .cancel) {
+                    ignoreAllCount = nil
+                }
+            } message: {
+                Text(L10n.t("忽略当前 \(ignoreAllCount ?? 0) 个更新？之后这些 App 发布更新的版本时仍会提示。",
+                            "Ignore the current \(ignoreAllCount ?? 0) update(s)? Newer releases of these apps will still prompt."))
+            }
+            .alert(L10n.t("清除全部忽略", "Clear All Ignored"), isPresented: Binding(
+                get: { clearIgnoresCount != nil },
+                set: { if !$0 { clearIgnoresCount = nil } }
+            )) {
+                Button(L10n.t("清除", "Clear"), role: .destructive) {
+                    state.clearAllIgnoredUpdates()
+                    clearIgnoresCount = nil
+                }
+                Button(L10n.t("取消", "Cancel"), role: .cancel) {
+                    clearIgnoresCount = nil
+                }
+            } message: {
+                Text(L10n.t("清除全部 \(clearIgnoresCount ?? 0) 条忽略记录？仍为最新版本的更新会重新提示。",
+                            "Clear all \(clearIgnoresCount ?? 0) ignored record(s)? Updates that are still the latest version will prompt again."))
             }
             .sheet(isPresented: $showingAddSource) {
                 AddSourceView { url in
@@ -304,6 +336,22 @@ struct ContentView: View {
             } label: {
                 Label(L10n.t("历史记录（备份/恢复）", "History (Backup / Restore)"),
                       systemImage: "clock.arrow.circlepath")
+            }
+            if state.updateCount > 0 {
+                Button {
+                    ignoreAllCount = state.updateCount
+                } label: {
+                    Label(L10n.t("忽略所有更新（\(state.updateCount)）", "Ignore All Updates (\(state.updateCount))"),
+                          systemImage: "bell.slash")
+                }
+            }
+            if !state.ignoredVersions.isEmpty {
+                Button {
+                    clearIgnoresCount = state.ignoredVersions.count
+                } label: {
+                    Label(L10n.t("清除全部忽略（\(state.ignoredVersions.count)）", "Clear All Ignored (\(state.ignoredVersions.count))"),
+                          systemImage: "bell")
+                }
             }
             #if LCS_DYLIB
             Button {
@@ -661,6 +709,49 @@ struct ContentView: View {
     }
 }
 
+/// Circular download progress: accent ring with the percentage in
+/// the middle. Fraction 0 means no Content-Length (progress
+/// unknown), so the ring spins as an indeterminate arc instead of
+/// sitting at 0%.
+struct DownloadProgressRing: View {
+    let fraction: Double
+    var color: Color = .accentColor
+    var size: CGFloat = 32
+    @State private var spinAngle = 0.0
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.2), lineWidth: 3)
+            Circle()
+                .trim(from: 0,
+                      to: fraction > 0
+                          ? min(max(fraction, 0.02), 1) : 0.25)
+                .stroke(color, style: StrokeStyle(
+                    lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(fraction > 0 ? -90 : spinAngle))
+                .animation(.linear(duration: 0.2), value: fraction)
+            if fraction > 0 {
+                Text("\(Int(fraction * 100))")
+                    .font(.system(size: size * 0.32, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+            }
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            withAnimation(.linear(duration: 1)
+                .repeatForever(autoreverses: false)) {
+                spinAngle = 360
+            }
+        }
+        .accessibilityLabel(fraction > 0
+            ? L10n.t("下载中 \(Int(fraction * 100))%，点按取消",
+                     "Downloading \(Int(fraction * 100))%, tap to cancel")
+            : L10n.t("下载中，点按取消", "Downloading, tap to cancel"))
+    }
+}
+
 struct AppCard: View, Equatable {
     let entry: AppEntry
     var downloadPhase: DownloadManager.Phase?
@@ -796,24 +887,35 @@ struct AppCard: View, Equatable {
 
     private var installButton: some View {
         Button(action: onInstall) {
-            Text(installButtonTitle)
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(installButtonForeground)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
+            if case .downloading(let fraction) = downloadPhase {
+                HStack(spacing: 6) {
+                    DownloadProgressRing(fraction: fraction, size: 28)
+                    Text(L10n.t("取消", "Cancel"))
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(installButtonForeground)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 3)
                 .background(installButtonBackground, in: Capsule())
+            } else {
+                Text(installButtonTitle)
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(installButtonForeground)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .background(installButtonBackground, in: Capsule())
+            }
         }
         .buttonStyle(.plain)
     }
 
     private var installButtonTitle: String {
         switch downloadPhase {
-        case .downloading(let fraction):
-            // Tap cancels. Fraction stays 0 without Content-Length.
-            return fraction > 0
-                ? "\(Int(fraction * 100))% · " + L10n.t("取消", "Cancel")
-                : L10n.t("下载中 · 取消", "Downloading · Cancel")
+        case .downloading:
+            // Ring button handles this state; title unused.
+            return L10n.t("取消", "Cancel")
         case .ready:
             return L10n.t("安装", "Install")
         case .failed:
