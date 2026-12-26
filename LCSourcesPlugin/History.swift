@@ -93,9 +93,19 @@ final class HistoryStore: ObservableObject {
 
     private var deletedSourceKeys: Set<String> = []
 
-    /// Bundle IDs a scan must not re-add to install history.
+    /// Bundle IDs purged from the blacklist ("彻底删除"): every
+    /// record is gone and the app is back to unrecorded, as if it
+    /// had never been installed. While it is still installed, scans
+    /// must not immediately re-record it; once a scan finds it gone
+    /// (uninstalled), the suppression clears itself, so a later
+    /// reinstall is recorded like a first install. Re-importing a
+    /// backup also clears the suppression.
+    private var purgedBundleIDs: Set<String> = []
+
+    /// Bundle IDs a scan must not re-add to install history:
+    /// visible blacklist records plus purged ones.
     private var deletedBundleIDs: Set<String> {
-        Set(blacklistedApps.map(\.id))
+        Set(blacklistedApps.map(\.id)).union(purgedBundleIDs)
     }
 
     private static let sourcesKey = "HistorySourcesV1"
@@ -103,6 +113,7 @@ final class HistoryStore: ObservableObject {
     private static let deletedSourcesKey = "HistoryDeletedSourcesV1"
     private static let deletedAppsKey = "HistoryDeletedAppsV1"
     private static let blacklistedAppsKey = "HistoryBlacklistedAppsV1"
+    private static let purgedAppsKey = "HistoryPurgedAppsV1"
 
     private init() {
         let defaults = AppDefaults.store
@@ -120,9 +131,13 @@ final class HistoryStore: ObservableObject {
             blacklistedApps = (try? JSONDecoder().decode(
                 [HistoryAppRecord].self, from: data)) ?? []
         }
+        purgedBundleIDs = Set(
+            defaults.stringArray(forKey: Self.purgedAppsKey) ?? [])
         // Migrate the pre-blacklist-list format, which stored only
         // bundle IDs: they become placeholder records (name = bundle
         // ID) that a scan enriches if the app is still installed.
+        // Purged IDs are in that legacy list too (kept in sync) but
+        // must not come back as visible blacklist cards.
         let known = deletedBundleIDs
         var migrated = false
         for id in defaults.stringArray(forKey: Self.deletedAppsKey) ?? []
@@ -148,6 +163,8 @@ final class HistoryStore: ObservableObject {
         }
         defaults.set(Array(deletedSourceKeys).sorted(),
                      forKey: Self.deletedSourcesKey)
+        defaults.set(Array(purgedBundleIDs).sorted(),
+                     forKey: Self.purgedAppsKey)
         // Kept in sync for downgrade compatibility with builds that
         // only knew the ID-only blacklist.
         defaults.set(Array(deletedBundleIDs).sorted(),
@@ -204,8 +221,27 @@ final class HistoryStore: ObservableObject {
             let key = BundleID.normalized(entry.app.bundleIdentifier)
             if entryByID[key] == nil { entryByID[key] = entry }
         }
-        let blacklisted = deletedBundleIDs
         var changed = false
+        // Purged ("彻底删除") apps return to unrecorded: suppression
+        // lasts only while the app is still installed. Once a scan
+        // no longer finds it, clear the suppression so a later
+        // reinstall is recorded like a first install.
+        if !purgedBundleIDs.isEmpty {
+            var installedKeys: Set<String> = []
+            for installed in installedApps {
+                installedKeys.insert(
+                    BundleID.normalized(installed.bundleIdentifier))
+                for id in installed.allBundleIdentifiers {
+                    installedKeys.insert(BundleID.normalized(id))
+                }
+            }
+            let stillInstalled = purgedBundleIDs.intersection(installedKeys)
+            if stillInstalled != purgedBundleIDs {
+                purgedBundleIDs = stillInstalled
+                changed = true
+            }
+        }
+        let blacklisted = deletedBundleIDs
         for installed in installedApps {
             let key = BundleID.normalized(installed.bundleIdentifier)
             guard !key.isEmpty else { continue }
@@ -345,6 +381,18 @@ final class HistoryStore: ObservableObject {
         persist()
     }
 
+    /// Purge one blacklisted record back to unrecorded: the card
+    /// leaves the blacklist and any install-history record goes
+    /// too. The bundle ID stays suppressed only while the app is
+    /// still installed, so it is not immediately re-recorded; a
+    /// scan that finds it uninstalled clears the suppression.
+    func purgeApp(_ record: HistoryAppRecord) {
+        blacklistedApps.removeAll { $0.id == record.id }
+        apps.removeAll { $0.id == record.id }
+        purgedBundleIDs.insert(record.id)
+        persist()
+    }
+
     // MARK: Export / import
 
     func exportData() -> Data {
@@ -374,6 +422,7 @@ final class HistoryStore: ObservableObject {
         for row in backup.a where row.count >= 3 {
             let key = BundleID.normalized(row[0])
             blacklistedApps.removeAll { $0.id == key }
+            purgedBundleIDs.remove(key)
             if !apps.contains(where: { $0.id == key }) {
                 apps.append(HistoryAppRecord(
                     bundleIdentifier: row[0], name: row[1], version: row[2],
@@ -604,6 +653,7 @@ struct HistoryView: View {
     @State private var alertMessage: String?
     @State private var confirmingDeleteAll = false
     @State private var confirmingRestoreAllBlacklist = false
+    @State private var confirmingPurge: HistoryAppRecord?
     @State private var addingSources = false
     @AppStorage("HistoryAppsCollapsed", store: AppDefaults.store)
     private var appsCollapsed = false
@@ -695,6 +745,27 @@ struct HistoryView: View {
             } message: {
                 Text(L10n.t("黑名单中的记录将全部恢复到历史安装，扫描也会重新记录这些应用。",
                             "All blacklisted records return to install history, and scans will record these apps again."))
+            }
+            .confirmationDialog(
+                L10n.t("彻底删除这条记录？", "Delete This Record for Good?"),
+                isPresented: Binding(
+                    get: { confirmingPurge != nil },
+                    set: { if !$0 { confirmingPurge = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(L10n.t("彻底删除", "Delete for Good"),
+                       role: .destructive) {
+                    if let record = confirmingPurge {
+                        history.purgeApp(record)
+                    }
+                    confirmingPurge = nil
+                }
+                Button(L10n.t("取消", "Cancel"), role: .cancel) {
+                    confirmingPurge = nil
+                }
+            } message: {
+                Text(L10n.t("将清除与该应用有关的所有安装记录，回到未收录状态，等同从来没安装过。当前已安装的在卸载前不会重新收录，卸载后再安装会重新记录。重新导入备份也可以恢复。",
+                            "All install records for this app will be cleared, returning it to unrecorded, as if it had never been installed. If it is currently installed, it won't be recorded again until after it is uninstalled; reinstalling after that records it anew. Re-importing a backup can also restore it."))
             }
         }
     }
@@ -880,6 +951,13 @@ struct HistoryView: View {
                                                   bottom: 6, trailing: 16))
                         .listRowBackground(Color.clear)
                         .swipeActions(edge: .trailing) {
+                            Button {
+                                confirmingPurge = record
+                            } label: {
+                                Label(L10n.t("彻底删除", "Delete for Good"),
+                                      systemImage: "trash")
+                            }
+                            .tint(.red)
                             Button {
                                 history.restoreApp(record)
                                 Task { await state.refreshInstalledOnly() }
