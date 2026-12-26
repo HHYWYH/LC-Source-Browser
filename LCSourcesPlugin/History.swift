@@ -87,14 +87,22 @@ final class HistoryStore: ObservableObject {
 
     @Published private(set) var sources: [HistorySourceRecord] = []
     @Published private(set) var apps: [HistoryAppRecord] = []
+    /// Deleted install records, kept whole so the blacklist is visible
+    /// and restorable instead of a hidden set of bundle IDs.
+    @Published private(set) var blacklistedApps: [HistoryAppRecord] = []
 
     private var deletedSourceKeys: Set<String> = []
-    private var deletedBundleIDs: Set<String> = []
+
+    /// Bundle IDs a scan must not re-add to install history.
+    private var deletedBundleIDs: Set<String> {
+        Set(blacklistedApps.map(\.id))
+    }
 
     private static let sourcesKey = "HistorySourcesV1"
     private static let appsKey = "HistoryAppsV1"
     private static let deletedSourcesKey = "HistoryDeletedSourcesV1"
     private static let deletedAppsKey = "HistoryDeletedAppsV1"
+    private static let blacklistedAppsKey = "HistoryBlacklistedAppsV1"
 
     private init() {
         let defaults = AppDefaults.store
@@ -108,8 +116,23 @@ final class HistoryStore: ObservableObject {
         }
         deletedSourceKeys = Set(
             defaults.stringArray(forKey: Self.deletedSourcesKey) ?? [])
-        deletedBundleIDs = Set(
-            defaults.stringArray(forKey: Self.deletedAppsKey) ?? [])
+        if let data = defaults.data(forKey: Self.blacklistedAppsKey) {
+            blacklistedApps = (try? JSONDecoder().decode(
+                [HistoryAppRecord].self, from: data)) ?? []
+        }
+        // Migrate the pre-blacklist-list format, which stored only
+        // bundle IDs: they become placeholder records (name = bundle
+        // ID) that a scan enriches if the app is still installed.
+        let known = deletedBundleIDs
+        var migrated = false
+        for id in defaults.stringArray(forKey: Self.deletedAppsKey) ?? []
+        where !known.contains(id) {
+            blacklistedApps.append(HistoryAppRecord(
+                bundleIdentifier: id, name: id, version: ""))
+            migrated = true
+        }
+        sortBlacklistedApps()
+        if migrated { persist() }
     }
 
     private func persist() {
@@ -120,8 +143,13 @@ final class HistoryStore: ObservableObject {
         if let data = try? JSONEncoder().encode(apps) {
             defaults.set(data, forKey: Self.appsKey)
         }
+        if let data = try? JSONEncoder().encode(blacklistedApps) {
+            defaults.set(data, forKey: Self.blacklistedAppsKey)
+        }
         defaults.set(Array(deletedSourceKeys).sorted(),
                      forKey: Self.deletedSourcesKey)
+        // Kept in sync for downgrade compatibility with builds that
+        // only knew the ID-only blacklist.
         defaults.set(Array(deletedBundleIDs).sorted(),
                      forKey: Self.deletedAppsKey)
     }
@@ -176,10 +204,11 @@ final class HistoryStore: ObservableObject {
             let key = BundleID.normalized(entry.app.bundleIdentifier)
             if entryByID[key] == nil { entryByID[key] = entry }
         }
+        let blacklisted = deletedBundleIDs
         var changed = false
         for installed in installedApps {
             let key = BundleID.normalized(installed.bundleIdentifier)
-            guard !key.isEmpty, !deletedBundleIDs.contains(key) else { continue }
+            guard !key.isEmpty else { continue }
             let entry = installed.allBundleIdentifiers
                 .lazy
                 .compactMap { entryByID[BundleID.normalized($0)] }
@@ -194,22 +223,25 @@ final class HistoryStore: ObservableObject {
                 iconURL: entry?.iconURL?.absoluteString ?? "",
                 developerName: entry?.app.developerName ?? "",
                 shortDescription: entry?.shortDescription ?? "")
+            if blacklisted.contains(key) {
+                // Never re-add to install history, but keep the
+                // blacklist record itself current (name/icon/version)
+                // so the user can recognize what they deleted. This
+                // also enriches migrated ID-only placeholders.
+                if let index = blacklistedApps.firstIndex(
+                    where: { $0.id == key }) {
+                    let merged = Self.merged(record, keeping: blacklistedApps[index])
+                    if merged != blacklistedApps[index] {
+                        blacklistedApps[index] = merged
+                        changed = true
+                    }
+                }
+                continue
+            }
             if let index = apps.firstIndex(where: { $0.id == key }) {
-                // Keep previously learned source/download data when the
-                // current scan has no matching entry.
-                let old = apps[index]
-                if record.sourceURL.isEmpty { record.sourceURL = old.sourceURL }
-                if record.sourceName.isEmpty { record.sourceName = old.sourceName }
-                if record.downloadURL.isEmpty { record.downloadURL = old.downloadURL }
-                if record.iconURL.isEmpty { record.iconURL = old.iconURL }
-                if record.developerName.isEmpty {
-                    record.developerName = old.developerName
-                }
-                if record.shortDescription.isEmpty {
-                    record.shortDescription = old.shortDescription
-                }
-                if record != old {
-                    apps[index] = record
+                let merged = Self.merged(record, keeping: apps[index])
+                if merged != apps[index] {
+                    apps[index] = merged
                     changed = true
                 }
             } else {
@@ -218,11 +250,48 @@ final class HistoryStore: ObservableObject {
             }
         }
         if changed {
-            apps.sort {
-                $0.name.localizedCaseInsensitiveCompare($1.name)
-                    == .orderedAscending
-            }
+            sortApps()
+            sortBlacklistedApps()
             persist()
+        }
+    }
+
+    /// Keep previously learned source/download data when the current
+    /// scan has no matching entry. A placeholder name (the bundle ID
+    /// itself, from a migrated ID-only blacklist entry) never wins
+    /// over a real name.
+    private static func merged(_ record: HistoryAppRecord,
+                               keeping old: HistoryAppRecord)
+        -> HistoryAppRecord {
+        var record = record
+        if record.name == record.id, old.name != old.id {
+            record.name = old.name
+        }
+        if record.version.isEmpty { record.version = old.version }
+        if record.sourceURL.isEmpty { record.sourceURL = old.sourceURL }
+        if record.sourceName.isEmpty { record.sourceName = old.sourceName }
+        if record.downloadURL.isEmpty { record.downloadURL = old.downloadURL }
+        if record.iconURL.isEmpty { record.iconURL = old.iconURL }
+        if record.developerName.isEmpty {
+            record.developerName = old.developerName
+        }
+        if record.shortDescription.isEmpty {
+            record.shortDescription = old.shortDescription
+        }
+        return record
+    }
+
+    private func sortApps() {
+        apps.sort {
+            $0.name.localizedCaseInsensitiveCompare($1.name)
+                == .orderedAscending
+        }
+    }
+
+    private func sortBlacklistedApps() {
+        blacklistedApps.sort {
+            $0.name.localizedCaseInsensitiveCompare($1.name)
+                == .orderedAscending
         }
     }
 
@@ -234,15 +303,45 @@ final class HistoryStore: ObservableObject {
         persist()
     }
 
+    /// Deleting moves the whole record to the blacklist, so it stays
+    /// visible and restorable; scans skip it until restored.
     func deleteApp(_ record: HistoryAppRecord) {
         apps.removeAll { $0.id == record.id }
-        deletedBundleIDs.insert(record.id)
+        blacklistedApps.removeAll { $0.id == record.id }
+        blacklistedApps.append(record)
+        sortBlacklistedApps()
         persist()
     }
 
     func deleteAllApps() {
-        for record in apps { deletedBundleIDs.insert(record.id) }
+        for record in apps {
+            blacklistedApps.removeAll { $0.id == record.id }
+            blacklistedApps.append(record)
+        }
         apps = []
+        sortBlacklistedApps()
+        persist()
+    }
+
+    /// Cancel the blacklist for one record: it returns to install
+    /// history as-is (installed or not), and scans may update it
+    /// again from then on.
+    func restoreApp(_ record: HistoryAppRecord) {
+        blacklistedApps.removeAll { $0.id == record.id }
+        if !apps.contains(where: { $0.id == record.id }) {
+            apps.append(record)
+            sortApps()
+        }
+        persist()
+    }
+
+    func restoreAllBlacklistedApps() {
+        for record in blacklistedApps
+        where !apps.contains(where: { $0.id == record.id }) {
+            apps.append(record)
+        }
+        blacklistedApps = []
+        sortApps()
         persist()
     }
 
@@ -274,7 +373,7 @@ final class HistoryStore: ObservableObject {
         }
         for row in backup.a where row.count >= 3 {
             let key = BundleID.normalized(row[0])
-            deletedBundleIDs.remove(key)
+            blacklistedApps.removeAll { $0.id == key }
             if !apps.contains(where: { $0.id == key }) {
                 apps.append(HistoryAppRecord(
                     bundleIdentifier: row[0], name: row[1], version: row[2],
@@ -504,7 +603,12 @@ struct HistoryView: View {
     @State private var exportFile: ExportFile?
     @State private var alertMessage: String?
     @State private var confirmingDeleteAll = false
+    @State private var confirmingRestoreAllBlacklist = false
     @State private var addingSources = false
+    @AppStorage("HistoryAppsCollapsed", store: AppDefaults.store)
+    private var appsCollapsed = false
+    @AppStorage("HistoryBlacklistCollapsed", store: AppDefaults.store)
+    private var blacklistCollapsed = false
 
     private var entryByID: [String: AppEntry] {
         var map: [String: AppEntry] = [:]
@@ -528,6 +632,17 @@ struct HistoryView: View {
                 actionsSection
                 sourcesSection
                 appsSection
+                blacklistSection
+            }
+            .task {
+                // Entering history re-scans installed apps (no throttle)
+                // so records missed while on the App tab are backfilled
+                // and migrated ID-only blacklist entries get real
+                // names/icons. Returning to the Sources tab already
+                // does this via handleSceneBecameActive.
+                if !state.isLoading {
+                    await state.refreshInstalledOnly()
+                }
             }
             .listStyle(.insetGrouped)
             .navigationTitle(L10n.t("历史记录", "History"))
@@ -564,8 +679,22 @@ struct HistoryView: View {
                 }
                 Button(L10n.t("取消", "Cancel"), role: .cancel) {}
             } message: {
-                Text(L10n.t("删除后扫描不会自动加回；重新导入备份可以恢复。",
-                            "Deleted records won't be re-added by scanning; re-importing a backup restores them."))
+                Text(L10n.t("删除后进入历史黑名单，扫描不会自动加回；可在下方黑名单中取消恢复。",
+                            "Deleted records move to the history blacklist and won't be re-added by scanning; restore them from the blacklist below."))
+            }
+            .confirmationDialog(
+                L10n.t("全部取消黑名单？", "Restore All Blacklisted?"),
+                isPresented: $confirmingRestoreAllBlacklist,
+                titleVisibility: .visible
+            ) {
+                Button(L10n.t("全部取消黑名单", "Restore All")) {
+                    history.restoreAllBlacklistedApps()
+                    Task { await state.refreshInstalledOnly() }
+                }
+                Button(L10n.t("取消", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(L10n.t("黑名单中的记录将全部恢复到历史安装，扫描也会重新记录这些应用。",
+                            "All blacklisted records return to install history, and scans will record these apps again."))
             }
         }
     }
@@ -658,34 +787,109 @@ struct HistoryView: View {
         }
     }
 
-    private var appsSection: some View {
-        Section(header: HStack {
-            Text(L10n.t("历史安装（\(history.apps.count)）",
-                        "Install History (\(history.apps.count))"))
+    /// Section header that collapses/expands its list, with an
+    /// optional trailing action kept outside the toggle button.
+    private func collapsibleHeader<Trailing: View>(
+        title: String, collapsed: Binding<Bool>,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    collapsed.wrappedValue.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                    Image(systemName: collapsed.wrappedValue
+                          ? "chevron.right" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(collapsed.wrappedValue
+                ? L10n.t("已收起", "Collapsed")
+                : L10n.t("已展开", "Expanded"))
             Spacer()
+            trailing()
+        }
+    }
+
+    private var appsSection: some View {
+        Section(header: collapsibleHeader(
+            title: L10n.t("历史安装（\(history.apps.count)）",
+                          "Install History (\(history.apps.count))"),
+            collapsed: $appsCollapsed,
+            trailing: {
             if !history.apps.isEmpty {
                 Button(L10n.t("全部删除", "Delete All"), role: .destructive) {
                     confirmingDeleteAll = true
                 }
                 .font(.caption)
             }
-        }) {
-            if history.apps.isEmpty {
-                Text(L10n.t("暂无安装记录", "No install records yet"))
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(history.apps) { record in
-                appRow(record)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16,
-                                              bottom: 6, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            history.deleteApp(record)
-                        } label: {
-                            Label(L10n.t("删除", "Delete"), systemImage: "trash")
+            })) {
+            if !appsCollapsed {
+                if history.apps.isEmpty {
+                    Text(L10n.t("暂无安装记录", "No install records yet"))
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(history.apps) { record in
+                    appRow(record)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16,
+                                                  bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                history.deleteApp(record)
+                            } label: {
+                                Label(L10n.t("删除", "Delete"),
+                                      systemImage: "trash")
+                            }
                         }
-                    }
+                }
+            }
+        }
+    }
+
+    private var blacklistSection: some View {
+        Section(header: collapsibleHeader(
+            title: L10n.t("历史黑名单（\(history.blacklistedApps.count)）",
+                          "History Blacklist (\(history.blacklistedApps.count))"),
+            collapsed: $blacklistCollapsed,
+            trailing: {
+            if !history.blacklistedApps.isEmpty {
+                Button(L10n.t("全部取消黑名单", "Restore All")) {
+                    confirmingRestoreAllBlacklist = true
+                }
+                .font(.caption)
+            }
+            }), footer: Text(L10n.t(
+            "删除的安装记录会进入黑名单，扫描不会自动加回。左滑取消黑名单即可恢复到历史安装。",
+            "Deleted install records land here and scans won't re-add them. Swipe to restore one back to install history."))) {
+            if !blacklistCollapsed {
+                if history.blacklistedApps.isEmpty {
+                    Text(L10n.t("暂无黑名单记录", "No blacklisted records"))
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(history.blacklistedApps) { record in
+                    appRow(record, isBlacklisted: true)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16,
+                                                  bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .trailing) {
+                            Button {
+                                history.restoreApp(record)
+                                Task { await state.refreshInstalledOnly() }
+                            } label: {
+                                Label(L10n.t("取消黑名单", "Restore"),
+                                      systemImage: "arrow.uturn.backward")
+                            }
+                            .tint(Color.accentColor)
+                        }
+                }
             }
         }
     }
@@ -693,12 +897,13 @@ struct HistoryView: View {
     /// Same card as the 已安装 page when the app is in a current
     /// source; otherwise a plain card built from the record.
     @ViewBuilder
-    private func appRow(_ record: HistoryAppRecord) -> some View {
+    private func appRow(_ record: HistoryAppRecord,
+                        isBlacklisted: Bool = false) -> some View {
         if let entry = entryByID[record.id] {
             AppCard(entry: entry,
                     downloadPhase: downloads.phase(for: record.id),
                     onOpen: { selectedEntry = entry },
-                    onInstall: { history.startReinstall([record]) })
+                    onInstall: { reinstall(record, isBlacklisted: isBlacklisted) })
         } else {
             HStack(alignment: .top, spacing: 12) {
                 AppIcon(url: URL(string: record.iconURL), size: 64)
@@ -716,7 +921,7 @@ struct HistoryView: View {
                 Spacer(minLength: 8)
                 if !record.downloadURL.isEmpty {
                     Button {
-                        history.startReinstall([record])
+                        reinstall(record, isBlacklisted: isBlacklisted)
                     } label: {
                         Text(L10n.t("重装", "Reinstall"))
                             .font(.subheadline).fontWeight(.semibold)
@@ -735,6 +940,14 @@ struct HistoryView: View {
                 RoundedRectangle(cornerRadius: 20)
                     .fill(Color(.secondarySystemGroupedBackground)))
         }
+    }
+
+    /// Reinstalling a blacklisted app restores its record first, so
+    /// the scan that confirms the install can record it again.
+    private func reinstall(_ record: HistoryAppRecord,
+                           isBlacklisted: Bool) {
+        if isBlacklisted { history.restoreApp(record) }
+        history.startReinstall([record])
     }
 
     private func metaText(_ record: HistoryAppRecord) -> String {
