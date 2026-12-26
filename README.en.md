@@ -57,8 +57,6 @@ The menu entry "History (backup / restore)" automatically keeps two kinds of rec
 
 <p align="center">
   <img src="docs/screenshots/IMG_4426.png" width="200" alt="History and history sources">
-  <img src="docs/screenshots/IMG_4427.png" width="200" alt="History installs">
-  <img src="docs/screenshots/IMG_4428.png" width="200" alt="History blacklist">
 </p>
 <p align="center"><sub>History: export/import backup, add all history sources, reinstall missing one by one; history installs and history blacklist lists collapse / expand</sub></p>
 

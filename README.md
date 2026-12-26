@@ -57,8 +57,6 @@
 
 <p align="center">
   <img src="docs/screenshots/IMG_4426.png" width="200" alt="历史记录与历史源">
-  <img src="docs/screenshots/IMG_4427.png" width="200" alt="历史安装">
-  <img src="docs/screenshots/IMG_4428.png" width="200" alt="历史黑名单">
 </p>
 <p align="center"><sub>历史记录：导出/导入备份、一键添加历史源、一键逐个重装；历史安装与历史黑名单列表可收起 / 展开</sub></p>
 
