@@ -23,6 +23,10 @@
 </p>
 
 <p align="center">
+  中文 | <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   <img src="docs/assets/screenshot.svg" width="320" alt="源浏览器界面截图">
 </p>
 
